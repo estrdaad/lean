@@ -429,6 +429,166 @@
     return { recordCompletedClip, isUnlocked, reset, count };
   }
 
+  /**
+   * Organizes an entire book's chapters into ordered audio parts where each
+   * paragraph stays intact in a single continuous clip whenever it fits within maxChars.
+   */
+  function buildChapterSegments(chapters, options = {}) {
+    const targetChars = options.targetChars || LIMITS.GEMINI_TTS_TARGET_CHARS;
+    const maxChars = Math.max(targetChars, options.maxChars || LIMITS.GEMINI_TTS_MAX_CHARS);
+    const builtChapters = [];
+    let globalIndex = 0;
+    let totalChars = 0;
+    let totalSavedByClean = 0;
+
+    (chapters || []).forEach((ch, chIdx) => {
+      const rawParts = [];
+      let current = null;
+      let chapterChars = 0;
+      let chapterParagraphs = 0;
+
+      for (const item of ch.paragraphs || []) {
+        const { text, savedChars } = cleanTextForTTS(item.text);
+        totalSavedByClean += savedChars;
+        if (!text) continue;
+        chapterParagraphs += 1;
+
+        // Keep each paragraph intact in one continuous audio clip unless it alone exceeds maxChars
+        const pieces = text.length <= maxChars ? [text] : splitLongText(text, maxChars);
+        for (const piece of pieces) {
+          if (!current) {
+            current = {
+              text: piece,
+              blockIndexes: Number.isInteger(item.blockIndex) ? [item.blockIndex] : [],
+              paragraphCount: 1
+            };
+            continue;
+          }
+          const combinedLen = current.text.length + 1 + piece.length;
+          if (combinedLen <= targetChars || (current.text.length < 160 && combinedLen <= maxChars)) {
+            current.text += '\n' + piece;
+            if (Number.isInteger(item.blockIndex) && !current.blockIndexes.includes(item.blockIndex)) {
+              current.blockIndexes.push(item.blockIndex);
+            }
+            current.paragraphCount += 1;
+          } else {
+            rawParts.push(current);
+            current = {
+              text: piece,
+              blockIndexes: Number.isInteger(item.blockIndex) ? [item.blockIndex] : [],
+              paragraphCount: 1
+            };
+          }
+        }
+      }
+      if (current) rawParts.push(current);
+
+      const chapterId = String(ch.id || `chapter-${chIdx + 1}`);
+      const chapterTitle = String(ch.title || `الفصل ${chIdx + 1}`).trim();
+      const partCount = rawParts.length;
+      const parts = rawParts.map((p, pIdx) => {
+        chapterChars += p.text.length;
+        totalChars += p.text.length;
+        const firstLine = p.text.split('\n')[0] || p.text;
+        return {
+          id: `${chapterId}::part-${pIdx + 1}`,
+          chapterId,
+          chapterIndex: chIdx,
+          chapterTitle,
+          partIndex: pIdx,
+          partNumber: pIdx + 1,
+          partCount,
+          globalIndex: globalIndex++,
+          text: p.text,
+          preview: firstLine.length > 110 ? `${firstLine.slice(0, 110)}…` : firstLine,
+          blockIndexes: p.blockIndexes,
+          paragraphCount: p.paragraphCount
+        };
+      });
+
+      builtChapters.push({
+        id: chapterId,
+        index: chIdx,
+        title: chapterTitle,
+        totalChars: chapterChars,
+        paragraphCount: chapterParagraphs,
+        parts
+      });
+    });
+
+    return {
+      chapters: builtChapters,
+      totalParts: globalIndex,
+      totalChars,
+      totalSavedByClean
+    };
+  }
+
+  /**
+   * Samples beginning, middle, and end of a chapter so Gemini grasps the full chapter arc
+   * while staying token-efficient.
+   */
+  function sampleChapterText(rawText, maxChars = 3600) {
+    const clean = cleanTextForTTS(rawText).text;
+    if (clean.length <= maxChars) return clean;
+    const sliceLen = Math.floor((maxChars - 30) / 3);
+    const start = clean.slice(0, sliceLen).trim();
+    const midStart = Math.max(sliceLen, Math.floor((clean.length - sliceLen) / 2));
+    const middle = clean.slice(midStart, midStart + sliceLen).trim();
+    const end = clean.slice(clean.length - sliceLen).trim();
+    return `${start}\n...\n${middle}\n...\n${end}`;
+  }
+
+  /**
+   * Builds a Gemini generateContent payload for post-chapter commentary:
+   * clarification (توضيح), objective critique (نقد), and/or connection to another book (ربط مع كتاب آخر).
+   */
+  function buildChapterReflectionPayload({
+    bookTitle = '',
+    bookAuthor = '',
+    chapterTitle = '',
+    chapterText = '',
+    mode = 'all',
+    libraryBooks = []
+  }) {
+    const sampled = sampleChapterText(chapterText, 3600);
+    const otherBooks = (libraryBooks || [])
+      .map(b => (typeof b === 'string' ? b : b?.title))
+      .filter(t => t && t !== bookTitle)
+      .slice(0, 8);
+
+    const modeInstruction = {
+      explain: 'قدّم توضيحًا سلسًا وعميقًا للفكرة المحورية في هذا الفصل مع مثال واقعي يقرّب المعنى للقارئ.',
+      critique: 'قدّم نقدًا موضوعيًا متوازنًا لأفكار هذا الفصل: أين تصيب حجة المؤلف، وأين قد تضعف أو تحتاج إلى تحفظ في الواقع العملي.',
+      connect: 'اربط أفكار هذا الفصل بكتاب آخر مهم (من مكتبة القارئ إن وُجد رابط قوي أو من الكتب العالمية المعروفة)، وبيّن وجه الالتقاء أو الاختلاف بوضوح.',
+      all: 'قدّم تعليقًا متكاملًا وممتعًا بعد إنهاء الفصل يضم ثلاثة محاور واضحة ومترابطة: أولًا توضيح الفكرة الأهم ببساطة، ثانيًا نقد موضوعي لطرح المؤلف وحدود تطبيقه، وثالثًا ربط ذكي بين هذا الفصل وكتاب آخر مهم يثري الفهم.'
+    }[mode] || 'قدّم تعليقًا يجمع بين التوضيح والنقد الموضوعي والربط مع كتاب آخر.';
+
+    const systemText = [
+      'أنت رفيق قراءة مثقف ومحلل كتب عربي ترافق القارئ بعد انتهاء كل فصل.',
+      modeInstruction,
+      'اكتب بالعربية الفصحى السلسة والمناسبة للقراءة الصوتية المباشرة، دون أي رموز تنسيق مثل النجوم أو الشرطات أو عناوين الماركداون.',
+      'اجعل التعليق مركّزًا وثريًا ومباشرًا (نحو 180 إلى 260 كلمة) بحيث يكون ممتعًا عند الاستماع إليه فور انتهاء الفصل.'
+    ].join(' ');
+
+    const userParts = [
+      bookTitle ? `الكتاب الحالي: ${bookTitle}` : '',
+      bookAuthor ? `المؤلف: ${bookAuthor}` : '',
+      chapterTitle ? `الفصل الذي انتهى القارئ من سماعه الآن: ${chapterTitle}` : '',
+      otherBooks.length ? `كتب أخرى في مكتبة القارئ يمكن الربط بها إذا كان الرابط حقيقيًا ومفيدًا: ${otherBooks.join('، ')}.` : '',
+      sampled ? `مقتطفات ممثلة من نص الفصل:\n«${sampled}»` : ''
+    ].filter(Boolean).join('\n\n');
+
+    return {
+      systemInstruction: { parts: [{ text: systemText }] },
+      contents: [{ role: 'user', parts: [{ text: userParts }] }],
+      generationConfig: {
+        temperature: 0.55,
+        maxOutputTokens: 900
+      }
+    };
+  }
+
   return {
     LIMITS,
     CHIRP3_VOICES,
@@ -439,6 +599,9 @@
     cleanReplyForSpeech,
     splitLongText,
     chunkParagraphs,
+    buildChapterSegments,
+    sampleChapterText,
+    buildChapterReflectionPayload,
     hashKey,
     makeAudioCacheKey,
     createQuotaTracker,

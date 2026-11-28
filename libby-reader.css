@@ -1399,6 +1399,59 @@ body.mode-spread #book-article {
   color: var(--text-muted);
 }
 
+.toc-item-wrap {
+  border-radius: 12px;
+  transition: background 0.15s ease;
+}
+
+.toc-item-wrap.is-expanded {
+  background: var(--bg-canvas, rgba(0, 0, 0, 0.035));
+  padding-bottom: 0.65rem;
+}
+
+.toc-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.15rem 1rem 0.15rem;
+}
+
+.toc-item-actions[hidden] {
+  display: none !important;
+}
+
+.toc-action-btn {
+  border: 1px solid var(--border-subtle, #d8cfc0);
+  border-radius: 999px;
+  padding: 0.42rem 1.05rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.toc-action-read {
+  background: var(--libby-teal, #0e7c7b);
+  border-color: var(--libby-teal, #0e7c7b);
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(14, 124, 123, 0.22);
+}
+
+.toc-action-read:hover {
+  opacity: 0.92;
+}
+
+.toc-action-browse {
+  background: var(--bg-paper, #faf5e9);
+  color: var(--text-main, #2c2822);
+}
+
+.toc-action-browse:hover {
+  border-color: var(--libby-teal, #0e7c7b);
+  color: var(--libby-teal, #0e7c7b);
+}
+
 /* Search */
 .search-input-box {
   position: relative;

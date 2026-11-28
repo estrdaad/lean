@@ -565,3 +565,360 @@
   .vai-tabs { gap: 0; padding: 2px; }
   .vai-transport { gap: 4px; }
 }
+
+/* =====================================================================
+   Chapter-Organized Audio Player, Batch Converter & Post-Chapter Insights
+   ===================================================================== */
+#voice-ai-dock button.vai-text-btn,
+#voice-ai-dock button.vai-chapter-row-btn,
+#voice-ai-dock button.vai-part-btn,
+#voice-ai-dock button.vai-mode-pill {
+  width: auto;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 14px;
+}
+
+.vai-batch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(14, 124, 123, 0.22);
+  background: linear-gradient(135deg, rgba(14, 124, 123, 0.08), rgba(14, 124, 123, 0.02));
+}
+
+.vai-batch-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vai-batch-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vai-batch-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main, #2c2822);
+}
+
+.vai-batch-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary, #665e52);
+}
+
+.vai-batch-btn {
+  border: 0;
+  border-radius: 999px;
+  background: var(--libby-teal, #0e7c7b);
+  color: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  gap: 6px;
+  box-shadow: 0 3px 10px rgba(14, 124, 123, 0.22);
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.vai-batch-btn:hover {
+  opacity: 0.93;
+}
+
+.vai-batch-btn.is-running {
+  background: #b9382c;
+  box-shadow: 0 3px 10px rgba(185, 56, 44, 0.22);
+}
+
+.vai-chapters-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle, #d8cfc0);
+}
+
+.vai-chapters-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.vai-chapters-heading {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main, #2c2822);
+  margin: 0;
+}
+
+.vai-chapters-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(36dvh, 300px);
+  overflow-y: auto;
+  padding-inline-end: 2px;
+}
+
+.vai-chapter-card {
+  border: 1px solid var(--border-subtle, #d8cfc0);
+  border-radius: 12px;
+  background: var(--bg-paper, #faf5e9);
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.vai-chapter-card.is-expanded {
+  border-color: rgba(14, 124, 123, 0.45);
+  box-shadow: 0 4px 14px rgba(14, 124, 123, 0.08);
+}
+
+.vai-chapter-card.is-playing {
+  border-color: var(--libby-teal, #0e7c7b);
+}
+
+#voice-ai-dock button.vai-chapter-row-btn {
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-main, #2c2822);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+#voice-ai-dock button.vai-chapter-row-btn:hover {
+  background: var(--bg-canvas, rgba(0, 0, 0, 0.03));
+}
+
+.vai-chapter-row-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vai-chapter-num {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--libby-teal, #0e7c7b);
+  background: rgba(14, 124, 123, 0.1);
+  border-radius: 999px;
+  padding: 2px 7px;
+  flex-shrink: 0;
+}
+
+.vai-chapter-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary, #665e52);
+  background: var(--bg-canvas, rgba(0, 0, 0, 0.05));
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vai-chapter-meta.is-ready {
+  color: #166534;
+  background: rgba(22, 101, 52, 0.12);
+}
+
+.vai-chapter-body {
+  padding: 8px 12px 12px;
+  border-top: 1px dashed var(--border-subtle, #d8cfc0);
+  background: var(--bg-canvas, rgba(0, 0, 0, 0.02));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vai-chapter-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vai-read-chapter-btn {
+  border: 0;
+  border-radius: 999px;
+  background: var(--libby-teal, #0e7c7b);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  gap: 6px;
+  box-shadow: 0 3px 10px rgba(14, 124, 123, 0.25);
+}
+
+.vai-read-chapter-btn:hover {
+  opacity: 0.92;
+}
+
+.vai-outline-btn {
+  border: 1px solid var(--border-subtle, #d8cfc0);
+  border-radius: 999px;
+  background: var(--bg-paper, #faf5e9);
+  color: var(--text-main, #2c2822);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  gap: 5px;
+}
+
+.vai-outline-btn:hover {
+  border-color: var(--libby-teal, #0e7c7b);
+  color: var(--libby-teal, #0e7c7b);
+}
+
+.vai-parts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 165px;
+  overflow-y: auto;
+}
+
+#voice-ai-dock button.vai-part-btn {
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  min-height: 34px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: var(--bg-paper, #faf5e9);
+  color: var(--text-main, #2c2822);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+
+#voice-ai-dock button.vai-part-btn:hover {
+  border-color: rgba(14, 124, 123, 0.35);
+}
+
+#voice-ai-dock button.vai-part-btn.is-current {
+  border-color: var(--libby-teal, #0e7c7b);
+  background: rgba(14, 124, 123, 0.1);
+}
+
+.vai-part-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vai-part-label {
+  font-weight: 700;
+  color: var(--text-main, #2c2822);
+}
+
+.vai-part-snippet {
+  font-size: 11.5px;
+  color: var(--text-secondary, #665e52);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vai-part-state {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary, #665e52);
+  flex-shrink: 0;
+}
+
+.vai-part-state.is-ready {
+  color: #166534;
+}
+
+/* Post-Chapter Commentary Box */
+.vai-reflection-box {
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(14, 124, 123, 0.25);
+  background: var(--bg-paper, #faf5e9);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vai-reflection-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vai-reflection-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--libby-teal, #0e7c7b);
+}
+
+.vai-reflection-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#voice-ai-dock button.vai-mode-pill {
+  min-height: 28px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, #d8cfc0);
+  background: transparent;
+  color: var(--text-secondary, #665e52);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#voice-ai-dock button.vai-mode-pill.is-active {
+  border-color: var(--libby-teal, #0e7c7b);
+  background: rgba(14, 124, 123, 0.12);
+  color: var(--libby-teal, #0e7c7b);
+}
+
+.vai-reflection-text {
+  font-size: 12.8px;
+  line-height: 1.75;
+  color: var(--text-main, #2c2822);
+  white-space: pre-wrap;
+  max-height: 160px;
+  overflow-y: auto;
+  margin: 0;
+}
+
+.vai-reflection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}

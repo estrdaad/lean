@@ -271,3 +271,61 @@ test('createPrefetchGate unlocks only after 3 consecutive clips within 10 minute
   assert.equal(gate.isUnlocked(t0 + 22 * 60 * 1000), false);
   assert.equal(gate.count(t0 + 22 * 60 * 1000), 0);
 });
+
+test('buildChapterSegments keeps every chapter ordered and keeps whole paragraphs intact in continuous parts', () => {
+  const p1 = 'الفقرة الأولى من الفصل الأول تتحدث عن التجربة والتعلم السريع.';
+  const p2 = 'الفقرة الثانية متوسطة الطول وتكمل الفكرة نفسها دون انقطاع في المعنى. '.repeat(6).trim();
+  const p3 = 'الفقرة الثالثة جديدة ويجب أن تبدأ في جزء مستقل إذا تجاوزت السعة المستهدفة دون قص الفقرة السابقة. '.repeat(6).trim();
+  const p4 = 'فقرة قصيرة في الفصل الثاني.';
+
+  const res = Core.buildChapterSegments([
+    {
+      id: 'ch-1',
+      title: 'الفصل الأول',
+      paragraphs: [
+        { blockIndex: 0, text: p1 },
+        { blockIndex: 1, text: p2 },
+        { blockIndex: 2, text: p3 }
+      ]
+    },
+    {
+      id: 'ch-2',
+      title: 'الفصل الثاني',
+      paragraphs: [
+        { blockIndex: 3, text: p4 }
+      ]
+    }
+  ], { targetChars: 500, maxChars: 900 });
+
+  assert.equal(res.chapters.length, 2);
+  assert.equal(res.chapters[0].parts.length, 2);
+  assert.equal(res.chapters[1].parts.length, 1);
+  assert.equal(res.totalParts, 3);
+  // Every paragraph under maxChars remains intact inside a single part
+  assert.ok(res.chapters[0].parts[0].text.includes(p1));
+  assert.ok(res.chapters[0].parts[0].text.includes(p2));
+  assert.ok(res.chapters[0].parts[1].text.includes(p3));
+  assert.equal(res.chapters[0].parts[0].partNumber, 1);
+  assert.equal(res.chapters[0].parts[1].partNumber, 2);
+  assert.equal(res.chapters[1].parts[0].globalIndex, 2);
+});
+
+test('buildChapterReflectionPayload includes clarification, critique, book connection, and library books', () => {
+  const payload = Core.buildChapterReflectionPayload({
+    bookTitle: 'الشركة الناشئة المرنة',
+    bookAuthor: 'إريك ريس',
+    chapterTitle: 'الفصل الأول: البداية',
+    chapterText: 'نص الفصل الكامل حول ريادة الأعمال والتعلم الموثق.',
+    mode: 'all',
+    libraryBooks: ['الشركة الناشئة المرنة', 'من جيد إلى عظيم', 'المبادئ']
+  });
+
+  const sysText = payload.systemInstruction.parts[0].text;
+  const userText = payload.contents[0].parts[0].text;
+  assert.ok(sysText.includes('توضيح'));
+  assert.ok(sysText.includes('نقد'));
+  assert.ok(sysText.includes('ربط'));
+  assert.ok(userText.includes('من جيد إلى عظيم'));
+  assert.ok(userText.includes('المبادئ'));
+  assert.ok(!userText.includes('كتب أخرى في مكتبة القارئ يمكن الربط بها إذا كان الرابط حقيقيًا ومفيدًا: الشركة الناشئة المرنة'));
+});

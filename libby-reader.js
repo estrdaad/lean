@@ -600,25 +600,71 @@
   }
 
   // --- Table of Contents Drawer ---
+  let expandedTocId = null;
   function renderToc() {
     const list = document.getElementById('toc-list-items');
     if (!list) return;
     list.innerHTML = '';
 
-    CHAPTER_METAS.forEach((ch, idx) => {
+    CHAPTER_METAS.forEach((ch) => {
       const li = document.createElement('li');
       const chInfo = state.chapterPages.find(c => c.id === ch.id);
       const page = chInfo ? chInfo.page : 1;
       const isCur = state.currentChapterTitle === ch.title;
+      const isExpanded = expandedTocId === ch.id;
 
-      li.className = `toc-item-link ${isCur ? 'current-chapter' : ''}`;
+      li.className = `toc-item-wrap ${isCur ? 'current-chapter' : ''} ${isExpanded ? 'is-expanded' : ''}`;
+
+      const row = document.createElement('div');
+      row.className = `toc-item-link ${isCur ? 'current-chapter' : ''}`;
+      row.setAttribute('role', 'button');
+      row.tabIndex = 0;
       const title = document.createElement('span'); title.textContent = ch.title;
       const number = document.createElement('span'); number.className = 'toc-page-num'; number.textContent = `ص. ${page}`;
-      li.append(title, number);
-      li.onclick = () => {
+      row.append(title, number);
+
+      const actions = document.createElement('div');
+      actions.className = 'toc-item-actions';
+      actions.hidden = !isExpanded;
+
+      const readBtn = document.createElement('button');
+      readBtn.type = 'button';
+      readBtn.className = 'toc-action-btn toc-action-read';
+      readBtn.textContent = 'اقرأ';
+      readBtn.onclick = (e) => {
+        e.stopPropagation();
+        closeModals();
+        openReader(page);
+        if (window.ReaderVoice && typeof window.ReaderVoice.playChapter === 'function') {
+          window.ReaderVoice.playChapter(ch.id);
+        }
+      };
+
+      const browseBtn = document.createElement('button');
+      browseBtn.type = 'button';
+      browseBtn.className = 'toc-action-btn toc-action-browse';
+      browseBtn.textContent = 'تصفّح النص';
+      browseBtn.onclick = (e) => {
+        e.stopPropagation();
         closeModals();
         openReader(page);
       };
+
+      actions.append(readBtn, browseBtn);
+
+      const toggleChapter = () => {
+        expandedTocId = expandedTocId === ch.id ? null : ch.id;
+        renderToc();
+      };
+      row.onclick = toggleChapter;
+      row.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggleChapter();
+        }
+      };
+
+      li.append(row, actions);
       list.appendChild(li);
     });
   }
