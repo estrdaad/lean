@@ -31,6 +31,8 @@
     theme: 'warm',
     font: 'book',
     fontSize: 18,
+    lineHeight: 2.05,
+    textAlign: 'justify',
     layoutMode: 'single', // 'single' | 'spread'
     bookmarks: {},
     pauseMarker: null, // { page, elementId, snippet, time, timestamp }
@@ -53,6 +55,8 @@
       localStorage.setItem('libby-lean-theme', state.theme);
       localStorage.setItem('libby-lean-font', state.font);
       localStorage.setItem('reader-font-size-v2', state.fontSize);
+      localStorage.setItem('reader-line-height', state.lineHeight);
+      localStorage.setItem('reader-text-align', state.textAlign);
       localStorage.setItem('libby-lean-layout', state.layoutMode);
       localStorage.setItem(readingKey('bookmarks'), JSON.stringify(state.bookmarks));
       if (state.pauseMarker) {
@@ -79,6 +83,9 @@
       state.font = localStorage.getItem('libby-lean-font') || 'book';
       const preferred = Number(localStorage.getItem('reader-font-size-v2'));
       state.fontSize = preferred >= 14 && preferred <= 28 ? preferred : (matchMedia('(pointer: coarse)').matches ? 21 : 18);
+      const spacing = Number(localStorage.getItem('reader-line-height'));
+      state.lineHeight = [1.65, 2.05, 2.4].includes(spacing) ? spacing : 2.05;
+      state.textAlign = localStorage.getItem('reader-text-align') === 'start' ? 'start' : 'justify';
       state.layoutMode = localStorage.getItem('libby-lean-layout') || 'single';
       const bmarks = localStorage.getItem(readingKey('bookmarks'));
       if (bmarks) state.bookmarks = JSON.parse(bmarks);
@@ -153,7 +160,7 @@
   }
   let reflowTimer, reflowFrame, reflowRevision = 0;
   function scheduleReflow() {
-    if (!viewReader.classList.contains('active')) return;
+    if (document.body.dataset.edition === 'audio' || !viewReader.classList.contains('active')) return;
     state.layoutBusy = true;
     const revision = ++reflowRevision;
     document.documentElement.style.setProperty('--reader-viewport-height', `${window.visualViewport?.height || window.innerHeight}px`);
@@ -577,6 +584,18 @@
     scheduleReflow();
   }
 
+  function applyReadingComfort(lineHeight, textAlign) {
+    state.lineHeight = [1.65, 2.05, 2.4].includes(Number(lineHeight)) ? Number(lineHeight) : 2.05;
+    state.textAlign = textAlign === 'start' ? 'start' : 'justify';
+    document.documentElement.style.setProperty('--reader-line-height', state.lineHeight);
+    document.body.dataset.readingAlign = state.textAlign;
+    const spacing = document.getElementById('reader-line-spacing');
+    const alignment = document.getElementById('reader-text-alignment');
+    if (spacing) spacing.value = String(state.lineHeight);
+    if (alignment) alignment.value = state.textAlign;
+    saveState(); scheduleReflow();
+  }
+
   function applyLayout(mode) {
     mode = 'single';
     state.layoutMode = mode;
@@ -995,7 +1014,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
     // Keyboard Navigation (Strictly Horizontal)
     window.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-      if (!viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
+      if (document.body.dataset.edition === 'audio' || !viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
 
       if (e.key === 'ArrowLeft') {
         // RTL: Next page
@@ -1024,7 +1043,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
     window.addEventListener('touchstart', (e) => {
       isHorizontalGesture = false;
       readerTouchActive = false;
-      if (!viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
+      if (document.body.dataset.edition === 'audio' || !viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
       if (e.target.closest('button, a, input, select, textarea, dialog, .modal-backdrop, .modal-sheet')) return;
 
       if(e.touches.length !== 1) {isHorizontalGesture=false;return;}
@@ -1037,7 +1056,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
 
     window.addEventListener('touchmove', (e) => {
       if(!readerTouchActive) return;
-      if (!viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
+      if (document.body.dataset.edition === 'audio' || !viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
       if (e.target.closest('.modal-backdrop, #reader-tools-panel')) return;
       if(e.cancelable) e.preventDefault();
       if (e.touches.length !== 1) { isHorizontalGesture=false;return; }
@@ -1053,7 +1072,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
     window.addEventListener('touchend', (e) => {
       if(!readerTouchActive) return;
       readerTouchActive = false;
-      if (!viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
+      if (document.body.dataset.edition === 'audio' || !viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
       if (!isHorizontalGesture) return;
 
       const diffX = e.changedTouches[0].clientX - touchStartX;
@@ -1140,6 +1159,9 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
     applyTheme(state.theme);
     applyFont(state.font);
     applyFontSize(state.fontSize);
+    applyReadingComfort(state.lineHeight, state.textAlign);
+    document.getElementById('reader-line-spacing')?.addEventListener('change', event => applyReadingComfort(event.target.value, state.textAlign));
+    document.getElementById('reader-text-alignment')?.addEventListener('change', event => applyReadingComfort(state.lineHeight, event.target.value));
     applyLayout(state.layoutMode);
 
     initTimelineScrubber();
@@ -1187,6 +1209,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
     applyTheme,
     applyFont,
     applyFontSize,
+    applyReadingComfort,
     recalculatePagination,
     openFootnoteModal,
     setPauseMarker,

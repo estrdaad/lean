@@ -192,7 +192,7 @@ export async function handleTts(request, env, cors) {
   if (usedMonth + text.length > monthlyCap) {
     return jsonResp({ error: 'Monthly zero-cost Chirp 3 HD cap reached.', remainingMonthly: Math.max(0, monthlyCap - usedMonth) }, 429, cors);
   }
-  if (body.bypassDailyCap !== true && usedDay + text.length > dailyCap) {
+  if (env.AUDIO_DAILY_LIMIT_DISABLED !== 'true' && body.bypassDailyCap !== true && usedDay + text.length > dailyCap) {
     return jsonResp({ error: 'Daily zero-cost Chirp 3 HD cap reached.', remainingDaily: Math.max(0, dailyCap - usedDay) }, 429, cors);
   }
 
@@ -351,7 +351,7 @@ export async function handleGeminiTts(request, env, cors) {
   const dayKey = `gemini_tts:d:${utcDayKey()}`;
   const dailyCap = Number(env.GEMINI_TTS_DAILY_CAP) || SAFE_GEMINI_TTS_DAILY_REQ;
   const usedDay = await getCounter(env, dayKey);
-  if (body.bypassDailyCap !== true && usedDay >= dailyCap) {
+  if (env.AUDIO_DAILY_LIMIT_DISABLED !== 'true' && body.bypassDailyCap !== true && usedDay >= dailyCap) {
     return jsonResp(
       { error: 'Daily free-tier Gemini TTS cap reached.', engine: 'gemini-tts' },
       429,
@@ -453,11 +453,29 @@ export async function handleGeminiTts(request, env, cors) {
   return audioResp;
 }
 
+// Cache inspection never calls a speech provider or changes a quota counter.
+async function handleAudioCacheStatus(request, env, cors) {
+  let body;
+  try { body = await request.json(); } catch { return jsonResp({ error: 'Invalid JSON' }, 400, cors); }
+  if (!Array.isArray(body.hashes) || body.hashes.length > 24 || body.hashes.some(item => !/^[a-f0-9]{64}$/.test(item?.chirp || '') || !/^[a-f0-9]{64}$/.test(item?.gemini || ''))) {
+    return jsonResp({ error: 'Expected up to 24 pairs of SHA-256 audio keys.' }, 400, cors);
+  }
+  const kv = getAudioKv(env);
+  if (!kv || typeof kv.list !== 'function') return jsonResp({ available: false, cached: [] }, 200, cors);
+  const cached = await Promise.all(body.hashes.map(async hashes => {
+    const keys = [`audio:chirp3:${hashes.chirp}`, `audio:gemini-tts:${hashes.gemini}`];
+    const entries = await Promise.all(keys.map(prefix => kv.list({ prefix, limit: 1 })));
+    return entries.some((entry, index) => entry.keys?.some(key => key.name === keys[index]));
+  }));
+  return jsonResp({ available: true, cached }, 200, cors);
+}
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(request, env);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname === '/audio-cache-status') return handleAudioCacheStatus(request, env, cors);
     if (request.method === 'POST' && url.pathname === '/tts') return handleTts(request, env, cors);
     if (request.method === 'POST' && url.pathname === '/tts-gemini') return handleGeminiTts(request, env, cors);
     if (request.method === 'POST' && url.pathname === '/discuss') return handleDiscuss(request, env, cors);
@@ -472,6 +490,7 @@ export default {
         status: 'ok',
         kvPersistent: Boolean(env.QUOTA_KV),
         audioCachePersistent: Boolean(getAudioKv(env)),
+        audioDailyLimitEnabled: env.AUDIO_DAILY_LIMIT_DISABLED !== 'true',
         secretsConfigured: {
           googleTts: Boolean(env.GOOGLE_TTS_API_KEY),
           gemini: Boolean(env.GEMINI_API_KEY)
@@ -480,11 +499,11 @@ export default {
           chirpMonthlyChars: usedMonth,
           chirpMonthlyCap: Math.min(SAFE_MONTHLY_CHARS, Number(env.CHIRP_MONTHLY_CAP) || SAFE_MONTHLY_CHARS),
           chirpDailyChars: usedDay,
-          chirpDailyCap: Number(env.CHIRP_DAILY_CAP) || SAFE_DAILY_CHARS,
+          chirpDailyCap: env.AUDIO_DAILY_LIMIT_DISABLED === 'true' ? null : Number(env.CHIRP_DAILY_CAP) || SAFE_DAILY_CHARS,
           geminiDailyRequests: usedGemini,
           geminiDailyCap: Number(env.GEMINI_DAILY_CAP) || SAFE_GEMINI_DAILY_REQ,
           geminiTtsDailyRequests: usedGeminiTts,
-          geminiTtsDailyCap: Number(env.GEMINI_TTS_DAILY_CAP) || SAFE_GEMINI_TTS_DAILY_REQ
+          geminiTtsDailyCap: env.AUDIO_DAILY_LIMIT_DISABLED === 'true' ? null : Number(env.GEMINI_TTS_DAILY_CAP) || SAFE_GEMINI_TTS_DAILY_REQ
         }
       }, 200, cors);
     }

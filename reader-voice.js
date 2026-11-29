@@ -42,7 +42,7 @@
       autoTurnPage: true,
       conciseDiscussion: false,           // Expanded in-depth discussion replies by default
       speakDiscussionReplies: true,       // Automatically synthesize & speak discussion replies
-      autoChapterReflection: true,        // Automatically generate & speak clarification/critique/book link after each chapter
+      autoChapterReflection: false,        // Automatically generate & speak clarification/critique/book link after each chapter
       chapterReflectionMode: 'all',       // 'all' | 'explain' | 'critique' | 'connect'
       autoNextChapter: true               // Continue smoothly to next chapter after chapter commentary
     };
@@ -106,11 +106,16 @@
 
   // --- IndexedDB Audio Cache (saves 100% quota on repeated passages) ---
   let dbPromise = null;
+  let audioStorageAvailable = true;
   function openCacheDB() {
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve) => {
-      if (!('indexedDB' in window)) return resolve(null);
-      const req = indexedDB.open(DB_NAME, 1);
+      if (!('indexedDB' in window)) { audioStorageAvailable = false; return resolve(null); }
+      let settled = false;
+      const finish = db => { if (settled) { db?.close(); return; } settled = true; clearTimeout(timer); if (!db) audioStorageAvailable = false; resolve(db); };
+      const timer = setTimeout(() => finish(null), 5000);
+      let req;
+      try { req = indexedDB.open(DB_NAME, 1); } catch { finish(null); return; }
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(DB_STORE)) {
@@ -118,8 +123,8 @@
           store.createIndex('touchedAt', 'touchedAt');
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = req.onblocked = () => finish(null);
     });
     return dbPromise;
   }
@@ -130,6 +135,7 @@
     const rec = await new Promise((resolve) => {
       try {
         const tx = db.transaction(DB_STORE, 'readwrite');
+        tx.onabort = tx.onerror = () => resolve(null);
         const store = tx.objectStore(DB_STORE);
         const req = store.get(key);
         req.onsuccess = () => {
@@ -155,12 +161,12 @@
 
   async function cachePutAudio(key, blob) {
     const db = await openCacheDB();
-    if (!db || !blob) return;
+    if (!db || !blob) return false;
     let bytes;
     try {
       bytes = new Uint8Array(await blob.arrayBuffer());
     } catch {
-      return;
+      return false;
     }
     const mime = blob.type || 'audio/wav';
     return new Promise((resolve) => {
@@ -184,11 +190,11 @@
             };
           }
         };
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-        tx.onabort = () => resolve();
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => { audioStorageAvailable = false; resolve(false); };
+        tx.onabort = () => { audioStorageAvailable = false; resolve(false); };
       } catch {
-        resolve();
+        audioStorageAvailable = false; resolve(false);
       }
     });
   }
@@ -323,17 +329,43 @@
     return combined.slice(0, Core.LIMITS.GEMINI_MAX_CONTEXT_CHARS);
   }
 
+  async function fetchVoice(url, options = {}, timeoutMs = 45000) {
+    const controller = new AbortController();
+    const parent = options.signal;
+    let timedOut = false;
+    const abort = () => controller.abort();
+    if (parent?.aborted) throw new DOMException('Cancelled', 'AbortError');
+    parent?.addEventListener('abort', abort, { once: true });
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      const bytes = await response.arrayBuffer();
+      return new Response(bytes, { status: response.status, statusText: response.statusText, headers: response.headers });
+    } catch (error) {
+      if (timedOut) { const timeoutError = new Error('تأخر رد خادم الصوت. اضغط تشغيل لإعادة المحاولة؛ المقاطع المحفوظة لن تُحوّل مجددًا.'); timeoutError.code = 'TIMEOUT'; throw timeoutError; }
+      throw error;
+    } finally { clearTimeout(timeout); parent?.removeEventListener('abort', abort); }
+  }
+
   // --- Live Cloudflare KV Status Sync ---
-  let remoteStatus = null;
-  async function refreshRemoteStatus() {
+  let remoteStatus = null, remoteStatusAt = 0, remoteStatusPending = null, remoteStatusError = false;
+  async function refreshRemoteStatus(force = false) {
     const proxyBase = (settings.proxyUrl || '').trim().replace(/\/+$/, '');
     if (!proxyBase) return;
-    try {
-      const res = await fetch(`${proxyBase}/status`, { cache: 'no-store' });
-      if (!res.ok) return;
-      remoteStatus = await res.json();
-      renderQuotaUI();
-    } catch {}
+    if (remoteStatusPending) return remoteStatusPending;
+    if (!force && remoteStatusAt && Date.now() - remoteStatusAt < 15000) return;
+    remoteStatusPending = (async () => {
+      try {
+        const res = await fetchVoice(`${proxyBase}/status`, { cache: 'no-store' }, 10000);
+        if (!res.ok) throw new Error('Status unavailable');
+        const next = await res.json();
+        if (!next.usage) throw new Error('Missing usage');
+        remoteStatus = next; remoteStatusAt = Date.now(); remoteStatusError = false;
+        renderQuotaUI();
+      } catch { remoteStatusError = true; }
+      finally { remoteStatusPending = null; }
+    })();
+    return remoteStatusPending;
   }
 
   // --- Audio Synthesis Backends (Chirp 3 HD + Free Browser Fallback) ---
@@ -343,20 +375,14 @@
   sharedAudio.hidden = true;
   document.body.appendChild(sharedAudio);
 
-  // Silent looping keep-alive track so iOS Safari never suspends background audio between chunks on lock screen
-  let keepAliveAudio = document.createElement('audio');
-  keepAliveAudio.preload = 'auto';
-  keepAliveAudio.loop = true;
-  keepAliveAudio.volume = 0.01;
-  keepAliveAudio.setAttribute('playsinline', '');
-  keepAliveAudio.hidden = true;
-  document.body.appendChild(keepAliveAudio);
-
-  let audioCtx = null;
-  let activeWebAudioSource = null;
   let activeAudio = null;
   let activeAudioUrl = null;
   let activeAbort = null;
+  let playbackGeneration = 0;
+  let cancelActivePlayback = null;
+  let pendingPlaybackOffset = 0;
+  let playbackPhase = 'idle';
+  let audioDelivery = 'idle';
   const PREFETCH_AHEAD = 2;
   const prefetchGate = Core.createPrefetchGate({
     requiredConsecutive: 3,
@@ -379,61 +405,67 @@
     return { blob: new Blob([bytes], { type }), buffer: buf };
   }
 
-  function playBufferWithWebAudio(arrayBuffer) {
-    return new Promise((resolve, reject) => {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return reject(new Error('المتصفح لا يدعم تشغيل هذا الملف الصوتي.'));
-      if (!audioCtx) audioCtx = new Ctx();
-      audioCtx.resume().catch(() => {});
-      audioCtx.decodeAudioData(arrayBuffer.slice(0), (decoded) => {
-        const src = audioCtx.createBufferSource();
-        src.buffer = decoded;
-        src.connect(audioCtx.destination);
-        activeWebAudioSource = src;
-        src.onended = () => {
-          if (activeWebAudioSource === src) activeWebAudioSource = null;
-          resolve();
-        };
-        src.start(0);
-      }, () => reject(new Error('تعذّر فك ترميز المقطع الصوتي.')));
+  function playbackAbort() { return new DOMException('Playback replaced', 'AbortError'); }
+
+  async function playBlobReliably(rawBlob, generation = playbackGeneration) {
+    const { blob } = await normalizeAudioBlob(rawBlob);
+    if (generation !== playbackGeneration) throw playbackAbort();
+    if (activeAudioUrl) URL.revokeObjectURL(activeAudioUrl);
+    activeAudioUrl = URL.createObjectURL(blob);
+    const audio = sharedAudio;
+    activeAudio = audio;
+    audio.muted = false;
+    audio.loop = false;
+    audio.src = activeAudioUrl;
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = error => {
+        if (settled) return;
+        settled = true;
+        if (cancelActivePlayback === cancel) cancelActivePlayback = null;
+        audio.onended = audio.onerror = audio.onloadedmetadata = null;
+        error ? reject(error) : resolve();
+      };
+      const cancel = () => finish(playbackAbort());
+      cancelActivePlayback = cancel;
+      audio.onloadedmetadata = () => {
+        if (generation !== playbackGeneration) return;
+        if (Number.isFinite(audio.duration) && pendingPlaybackOffset > 0) {
+          try { audio.currentTime = Math.min(pendingPlaybackOffset, audio.duration); } catch {}
+        }
+        pendingPlaybackOffset = 0;
+      };
+      audio.onended = () => finish();
+      audio.onerror = () => finish(new Error('تعذر تشغيل المقطع الصوتي. اضغط تشغيل لإعادة المحاولة.'));
+      try {
+        Promise.resolve(audio.play()).then(() => {
+          if (generation !== playbackGeneration) return;
+          if (playback.isPlaying) playbackPhase = 'playing'; updateMediaSession(playback.isPlaying);
+        }).catch(error => {
+          if (generation !== playbackGeneration) return finish(playbackAbort());
+          if (error.name === 'NotAllowedError') {
+            pauseReading(); playbackPhase = 'error';
+            setReadStatus('لم يسمح Safari بتشغيل الصوت. اضغط تشغيل للمتابعة.');
+          } else finish(error);
+        });
+      } catch (error) { finish(error); }
     });
   }
 
-  async function playBlobReliably(rawBlob) {
-    const { blob, buffer } = await normalizeAudioBlob(rawBlob);
-    if (activeAudioUrl) URL.revokeObjectURL(activeAudioUrl);
-    activeAudioUrl = URL.createObjectURL(blob);
-    activeAudio = sharedAudio;
-    activeAudio.muted = false;
-    activeAudio.src = activeAudioUrl;
-    try {
-      await new Promise((resolve, reject) => {
-        activeAudio.onended = resolve;
-        activeAudio.onerror = () => reject(new Error('AUDIO_ELEMENT_ERROR'));
-        const p = activeAudio.play();
-        if (p && typeof p.then === 'function') {
-          p.then(() => updateMediaSession(true)).catch(reject);
-        } else {
-          updateMediaSession(true);
-        }
-      });
-      return;
-    } catch (err) {
-      if (err?.name === 'AbortError') throw err;
-      // Only fall back to Web Audio API if HTMLAudioElement itself failed to decode
-      activeAudio.onended = null;
-      activeAudio.onerror = null;
-      activeAudio.pause();
-      await playBufferWithWebAudio(buffer);
+  // Calls, route changes and Safari interruptions can pause the element externally.
+  sharedAudio.addEventListener('pause', () => {
+    if (activeAudio === sharedAudio && playback.isPlaying && !sharedAudio.ended && playbackPhase === 'playing') {
+      pauseReading();
+      setReadStatus('توقف الصوت مؤقتًا. اضغط تشغيل للمتابعة من موضعك.');
     }
-  }
+  });
 
   function updateMediaSession(isPlayingNow) {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
     try {
       const book = window.BookLibrary.activeBook || {};
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: app.state.currentChapterTitle || book.title || 'مكتبة القراءة',
+        title: playback.chapterTitle || app.state.currentChapterTitle || book.title || 'مكتبة القراءة',
         artist: book.author || 'القارئ الصوتي',
         album: book.title || ''
       });
@@ -445,6 +477,8 @@
     try {
       navigator.mediaSession.setActionHandler('play', () => { if (!playback.isPlaying) togglePlayPause(); });
       navigator.mediaSession.setActionHandler('pause', () => { if (playback.isPlaying) pauseReading(); });
+      navigator.mediaSession.setActionHandler('seekbackward', event => { if (activeAudio) activeAudio.currentTime = Math.max(0, activeAudio.currentTime - (event.seekOffset || 15)); });
+      navigator.mediaSession.setActionHandler('seekforward', event => { if (activeAudio && Number.isFinite(activeAudio.duration)) activeAudio.currentTime = Math.min(activeAudio.duration, activeAudio.currentTime + (event.seekOffset || 15)); });
       navigator.mediaSession.setActionHandler('stop', () => stopReading(false));
       navigator.mediaSession.setActionHandler('nexttrack', () => {
         if (!playback.chunks.length) return;
@@ -453,7 +487,6 @@
         stopAudioHardware();
         playback.isPlaying = true;
         playback.isPaused = false;
-        startKeepAlive();
         playCurrentChunk();
       });
       navigator.mediaSession.setActionHandler('previoustrack', () => {
@@ -463,7 +496,6 @@
         stopAudioHardware();
         playback.isPlaying = true;
         playback.isPaused = false;
-        startKeepAlive();
         playCurrentChunk();
       });
     } catch {}
@@ -485,8 +517,12 @@
     const engineLabel = isGemini ? 'Gemini TTS' : defaultEngineLabel;
 
     let msg;
-    if (status === 429 && isGemini) {
-      msg = 'تم بلوغ حد الاستخدام المؤقت لـ Gemini TTS (429). انتظر دقيقة ثم أعد المحاولة، أو أضف مفتاح Google Cloud TTS (Chirp 3 HD) من الإعدادات.';
+    if (status === 429 && /daily/i.test(parsed?.error || '')) {
+      msg = `بلغت حد التحويل اليومي لـ ${engineLabel}. راجع موعد التجدد في الرصيد؛ المقاطع المحفوظة تبقى متاحة.`;
+    } else if (status === 429 && /monthly/i.test(parsed?.error || '')) {
+      msg = `بلغت حد التحويل الشهري لـ ${engineLabel}. راجع موعد التجدد في الرصيد؛ المقاطع المحفوظة تبقى متاحة.`;
+    } else if (status === 429 && isGemini) {
+      msg = 'فرض مزوّد Gemini الصوتي حدًا مؤقتًا (429). أعد المحاولة لاحقًا؛ قد يختلف هذا الحد عن رصيد التطبيق المعروض.';
     } else if (status === 429) {
       msg = `تم بلوغ حد الاستخدام الآمن لـ ${engineLabel} (429).`;
     } else {
@@ -496,6 +532,7 @@
     const err = new Error(msg);
     err.code = status === 429 ? 'QUOTA_GUARD' : 'API_ERROR';
     err.alreadyTriedGemini = isGemini;
+    err.limitScope = /monthly/i.test(parsed?.error || '') ? 'monthly' : /daily/i.test(parsed?.error || '') ? 'daily' : null;
     return err;
   }
 
@@ -511,7 +548,7 @@
       return { blob: cached, source: 'cache', engine: 'chirp3' };
     }
 
-    const bypassDaily = Boolean(opts.bypassDailyCap || settings.bypassDailyCap);
+    const bypassDaily = true; // Audio has no application daily limit; monthly guard remains.
     const check = tracker.canSpendChirp(text.length, Date.now(), !bypassDaily);
     if (!check.allowed) {
       const err = new Error(
@@ -533,14 +570,14 @@
 
     let response;
     if (proxyBase) {
-      response = await fetch(`${proxyBase}/tts`, {
+      response = await fetchVoice(`${proxyBase}/tts`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text, voice, speakingRate: rate, bypassDailyCap: bypassDaily }),
         signal
       });
     } else {
-      response = await fetch(
+      response = await fetchVoice(
         `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
@@ -581,9 +618,8 @@
       }
       renderQuotaUI();
     }
-    await cachePutAudio(cacheKey, blob);
-    cachedAudioKeys.add(cacheKey);
-    return { blob, source: fromCloudCache ? 'cloud-cache' : 'network', engine: servedEngine };
+    if (await cachePutAudio(cacheKey, blob)) cachedAudioKeys.add(cacheKey);
+    return { blob, source: fromCloudCache ? 'cloud-cache' : (!proxyBase || cacheHeader.startsWith('MISS')) ? 'network' : 'unknown', engine: servedEngine };
   }
 
   async function synthesizeGeminiTts(text, signal, opts = {}) {
@@ -597,7 +633,7 @@
       return { blob: cached, source: 'cache', engine: 'gemini-tts' };
     }
 
-    const bypassDaily = Boolean(opts.bypassDailyCap || settings.bypassDailyCap);
+    const bypassDaily = true; // Audio has no application daily limit; monthly guard remains.
     const proxyBase = (settings.proxyUrl || '').trim().replace(/\/+$/, '');
     const apiKey = (settings.geminiApiKey || '').trim();
     if (!proxyBase && !apiKey) {
@@ -608,14 +644,14 @@
 
     let response;
     if (proxyBase) {
-      response = await fetch(`${proxyBase}/tts-gemini`, {
+      response = await fetchVoice(`${proxyBase}/tts-gemini`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text, voice, bypassDailyCap: bypassDaily }),
         signal
       });
     } else {
-      response = await fetch(
+      response = await fetchVoice(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
@@ -654,9 +690,8 @@
       persistQuota(tracker.recordChirpCacheHit(text.length));
       renderQuotaUI();
     }
-    await cachePutAudio(cacheKey, blob);
-    cachedAudioKeys.add(cacheKey);
-    return { blob, source: fromCloudCache ? 'cloud-cache' : 'network', engine: 'gemini-tts' };
+    if (await cachePutAudio(cacheKey, blob)) cachedAudioKeys.add(cacheKey);
+    return { blob, source: fromCloudCache ? 'cloud-cache' : (!proxyBase || cacheHeader.startsWith('MISS')) ? 'network' : 'unknown', engine: 'gemini-tts' };
   }
 
   async function synthesizeSelectedEngine(text, signal, opts = {}) {
@@ -666,7 +701,7 @@
     try {
       return await synthesizeChirp3(text, signal, opts);
     } catch (err) {
-      if (err.name === 'AbortError' || err.alreadyTriedGemini) throw err;
+      if (err.name === 'AbortError' || err.alreadyTriedGemini || err.code === 'TIMEOUT') throw err;
       return synthesizeGeminiTts(text, signal, opts);
     }
   }
@@ -674,6 +709,10 @@
   // --- Chapter-Based Audio Structure, Local Readiness & Batch Conversion ---
   let cachedAudioKeys = new Set();
   let bookStructure = null;
+  let rawAudioChapters = [];
+  let preservedChapterIds = null;
+  let cachePlanSignature = '';
+  let cachePlanPending = null;
   let bookStructureSignature = '';
   let expandedChapterId = null;
   const chapterReflectionModes = new Map(); // chapterId -> 'all' | 'explain' | 'critique' | 'connect'
@@ -717,7 +756,7 @@
     const rawChapters = [];
     if (!anchors.length) {
       const paragraphs = allBlocks
-        .map((el, i) => ({ blockIndex: i, text: extractCleanBlockText(el).trim() }))
+        .map((el, i) => ({ blockIndex: i, text: extractCleanBlockText(el).trim(), isHeading: /^H[1-4]$/.test(el.tagName) }))
         .filter(p => p.text);
       rawChapters.push({ id: 'book-full', title: book.title || 'الكتاب', paragraphs });
     } else {
@@ -737,9 +776,9 @@
         const text = extractCleanBlockText(el).trim();
         if (!text) continue;
         if (currentAnchorIdx < 0) {
-          preamble.push({ blockIndex: i, text });
+          preamble.push({ blockIndex: i, text, isHeading: /^H[1-4]$/.test(el.tagName) });
         } else {
-          buckets[currentAnchorIdx].paragraphs.push({ blockIndex: i, text });
+          buckets[currentAnchorIdx].paragraphs.push({ blockIndex: i, text, isHeading: /^H[1-4]$/.test(el.tagName) });
         }
       }
 
@@ -751,13 +790,59 @@
       }
     }
 
-    bookStructure = Core.buildChapterSegments(rawChapters, chunkOpts);
+    rawAudioChapters = rawChapters;
+    const planSignature = `${sig}|${settings.chirpVoice}|${settings.speakingRate}`;
+    if (cachePlanSignature !== planSignature) { preservedChapterIds = null; cachePlanSignature = planSignature; }
+    // Until cache inspection succeeds, retain the historical request boundaries.
+    bookStructure = Core.buildChapterSegments(rawChapters, { ...chunkOpts, efficientPacking: true, preserveChapterIds: preservedChapterIds || rawChapters.map(ch => ch.id) });
     bookStructureSignature = sig;
     return bookStructure;
   }
 
+  async function prepareCacheSafePlan() {
+    if (preservedChapterIds !== null) return;
+    if (cachePlanPending) return cachePlanPending;
+    const signature = cachePlanSignature;
+    const raw = rawAudioChapters;
+    const options = getActiveChunkOptions();
+    cachePlanPending = (async () => {
+      const legacy = Core.buildChapterSegments(raw, options);
+      const optimized = Core.buildChapterSegments(raw, { ...options, efficientPacking: true });
+      const optimizedTexts = new Set(optimized.chapters.flatMap(ch => ch.parts.map(p => p.text)));
+      const candidates = legacy.chapters.flatMap(ch => ch.parts.filter(p => !optimizedTexts.has(p.text)).map(part => ({ chapterId: ch.id, part })));
+      const preserve = new Set(candidates.filter(item => isPartCachedLocally(item.part)).map(item => item.chapterId));
+      const unknown = candidates.filter(item => !preserve.has(item.chapterId));
+      const proxy = (settings.proxyUrl || '').trim().replace(/\/+$/, '');
+      try {
+        if (unknown.length && proxy) {
+          for (let i = 0; i < unknown.length; i += 24) {
+            const batch = unknown.slice(i, i + 24);
+            const response = await fetchVoice(`${proxy}/audio-cache-status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hashes: await Promise.all(batch.map(async item => {
+              const hash = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(byte => byte.toString(16).padStart(2, '0')).join('');
+              const voice = settings.chirpVoice;
+              const rate = Math.min(1.6, Math.max(.75, Number(settings.speakingRate) || 1)).toFixed(2);
+              return { chirp: await hash(`${voice}|${rate}|${item.part.text}`), gemini: await hash(`gemini-tts-v3|${voice.replace(/^ar-XA-Chirp3-HD-/, '')}|${item.part.text}`) };
+            })) }) }, 10000);
+            if (!response.ok) throw new Error('Cache inspection unavailable');
+            const result = await response.json();
+            if (!result.available || !Array.isArray(result.cached) || result.cached.length !== batch.length) throw new Error('Cache inspection incomplete');
+            batch.forEach((item, index) => { if (result.cached[index]) preserve.add(item.chapterId); });
+          }
+        }
+        if (signature === cachePlanSignature) preservedChapterIds = [...preserve];
+      } catch {
+        // Uncertain cache availability must never trigger re-generation due to a new split.
+        if (signature === cachePlanSignature) preservedChapterIds = raw.map(ch => ch.id);
+      }
+      if (signature === cachePlanSignature && !playback.isPlaying && !playback.isPaused) bookStructure = null;
+    })().finally(() => { cachePlanPending = null; });
+    return cachePlanPending;
+  }
+
   async function refreshCachedKeysAndChapters() {
     cachedAudioKeys = await cacheGetAllKeys();
+    buildActiveBookChapters();
+    await prepareCacheSafePlan();
     buildActiveBookChapters();
     renderBatchProgressUI();
     renderChaptersList();
@@ -827,14 +912,15 @@
           continue;
         }
 
-        setReadStatus(`جارٍ التحويل: ${batchState.currentLabel} (${i + 1} / ${queue.length})`);
+        setReadStatus(`فحص المحفوظ على الخادم أو تحويل المقطع عند الحاجة: ${batchState.currentLabel} (${i + 1} / ${queue.length})`);
         renderBatchProgressUI();
 
         let attempts = 0;
         let done = false;
         while (!done && batchState.running && !signal.aborted) {
           try {
-            const res = await synthesizeSelectedEngine(part.text, signal, { bypassDailyCap: true });
+            const res = await synthesizeSelectedEngine(part.text, signal, { bypassDailyCap: Boolean(settings.bypassDailyCap) });
+            setReadStatus(`${res.source === 'network' ? 'تم توليد صوت جديد' : res.source === 'cloud-cache' ? 'جُلب مقطع محفوظ من الخادم دون تحويل جديد' : 'استُخدم مقطع محفوظ على جهازك'}: ${batchState.currentLabel}`);
             done = true;
             batchState.completedParts += 1;
             if (res.source === 'network') {
@@ -847,7 +933,7 @@
             if (err.name === 'AbortError' || !batchState.running) throw err;
             attempts += 1;
             const isRateLimit = err.code === 'QUOTA_GUARD' || /429/.test(err.message || '');
-            if (isRateLimit && attempts <= 3) {
+            if (isRateLimit && !err.limitScope && attempts <= 3) {
               const backoffSec = attempts * 8;
               setReadStatus(`تهدئة مؤقتة (${backoffSec} ثوانٍ) قبل متابعة تحويل: ${batchState.currentLabel}`);
               await new Promise(r => setTimeout(r, backoffSec * 1000));
@@ -961,6 +1047,7 @@
     const structure = buildActiveBookChapters();
     const nextChapter = structure.chapters.find(c => c.index > chapter.index && c.parts.length > 0);
 
+    if (window.AudioEdition?.chapterEnded()) { stopReading(false); return; }
     if (settings.autoChapterReflection !== false) {
       expandedChapterId = chapter.id;
       const mode = chapterReflectionModes.get(chapter.id) || settings.chapterReflectionMode || 'all';
@@ -1013,12 +1100,10 @@
   };
 
   function stopAudioHardware() {
+    playbackGeneration += 1;
+    if (cancelActivePlayback) cancelActivePlayback();
     if (activeAbort) { activeAbort.abort(); activeAbort = null; }
     if (prefetchAbort) { prefetchAbort.abort(); prefetchAbort = null; }
-    if (activeWebAudioSource) {
-      try { activeWebAudioSource.onended = null; activeWebAudioSource.stop(); } catch {}
-      activeWebAudioSource = null;
-    }
     if (activeAudio) {
       activeAudio.onended = null;
       activeAudio.onerror = null;
@@ -1029,7 +1114,6 @@
       URL.revokeObjectURL(activeAudioUrl);
       activeAudioUrl = null;
     }
-    stopKeepAlive();
     prefetchMap.clear();
     prefetchChain = Promise.resolve();
   }
@@ -1037,6 +1121,7 @@
   function stopReading(resetPosition = false) {
     playback.isPlaying = false;
     playback.isPaused = false;
+    playbackPhase = 'idle';
     if (resetPosition) {
       playback.chunks = [];
       playback.chunkIndex = 0;
@@ -1051,7 +1136,8 @@
     if (!playback.isPlaying) return;
     playback.isPlaying = false;
     playback.isPaused = true;
-    stopKeepAlive();
+    playbackPhase = 'paused';
+    if (!activeAudio) { playbackGeneration += 1; activeAbort?.abort(); }
     if (activeAudio && !activeAudio.paused) {
       activeAudio.pause();
     }
@@ -1063,27 +1149,34 @@
     if (!playback.isPaused) return;
     playback.isPlaying = true;
     playback.isPaused = false;
-    startKeepAlive();
-    if (activeAudio && activeAudio.paused && activeAudio.src) {
-      activeAudio.play().catch(() => playCurrentChunk());
+    if (activeAudio && activeAudio.paused && activeAudio.src && cancelActivePlayback) {
+      const generation = playbackGeneration;
+      activeAudio.play().then(() => { if (generation === playbackGeneration && playback.isPlaying) playbackPhase = 'playing'; }).catch(error => {
+        if (generation !== playbackGeneration) return;
+        pauseReading();
+        setReadStatus(error.name === 'NotAllowedError' ? 'لم يسمح Safari بتشغيل الصوت. اضغط تشغيل للمحاولة مجددًا.' : 'تعذر استئناف الصوت. اضغط تشغيل لإعادة المحاولة.');
+      });
       updateReadUI();
       renderChaptersList();
       return;
     }
+    const offset = activeAudio?.currentTime || pendingPlaybackOffset;
+    stopAudioHardware(); pendingPlaybackOffset = offset;
     playCurrentChunk();
   }
 
-  function playChapter(chapterId, startPartIndex = 0) {
-    primeAudioForMobile();
-    openDock('read');
+  function playChapter(chapterId, startPartIndex = 0, startTime = 0) {
+    if (document.body.dataset.edition !== 'audio') openDock('read');
     const structure = buildActiveBookChapters();
-    const chapter = structure.chapters.find(c => c.id === chapterId) || structure.chapters[0];
+    const chapter = structure.chapters.find(c => c.id === chapterId || c.mergedChapterIds?.includes(chapterId)) || structure.chapters[0];
     if (!chapter || !chapter.parts.length) {
       setReadStatus('لا يوجد نص مقروء في هذا الفصل.');
       return;
     }
     stopAudioHardware();
     prefetchGate.reset();
+    primeAudioForMobile();
+    pendingPlaybackOffset = Math.max(0, Number(startTime) || 0);
     playback.mode = 'chapter';
     playback.chapterId = chapter.id;
     playback.chapterIndex = chapter.index;
@@ -1095,7 +1188,6 @@
     playback.isPlaying = true;
     playback.isPaused = false;
     expandedChapterId = chapter.id;
-    startKeepAlive();
     renderChaptersList();
     playCurrentChunk();
   }
@@ -1173,6 +1265,8 @@
       return;
     }
 
+    const generation = playbackGeneration;
+    playbackPhase = 'loading';
     const chunk = playback.chunks[playback.chunkIndex];
     syncVisualPageToChunk(chunk);
     updateReadUI();
@@ -1182,11 +1276,13 @@
       activeAbort = new AbortController();
       const key = makePrefetchKey(chunk.text);
       const pendingPrefetch = prefetchMap.get(key);
-      if (!pendingPrefetch) setReadStatus('جارٍ تجهيز الصوت...');
+      audioDelivery = 'checking';
+      if (!pendingPrefetch) setReadStatus('جارٍ البحث عن المقطع المحفوظ على جهازك أو الخادم…');
       const result = (pendingPrefetch && (await pendingPrefetch)) || (await synthesizeSelectedEngine(chunk.text, activeAbort.signal));
       prefetchMap.delete(key);
-      if (!playback.isPlaying) return;
+      if (!playback.isPlaying || generation !== playbackGeneration) return;
 
+      audioDelivery = result.source;
       playback.activeEngine = result.engine;
       const sourceLabel = result.source === 'cache'
         ? ' (محفوظ على جهازك)'
@@ -1203,15 +1299,21 @@
         prefetchUpcomingChunks(PREFETCH_AHEAD);
       }
       refreshRemoteStatus();
-      await playBlobReliably(result.blob);
-      if (!playback.isPlaying) return;
+      await playBlobReliably(result.blob, generation);
+      if (!playback.isPlaying || generation !== playbackGeneration) return;
       prefetchGate.recordCompletedClip();
       playback.chunkIndex += 1;
       playCurrentChunk();
     } catch (err) {
-      if (err.name === 'AbortError' || !playback.isPlaying) return;
-      stopReading(false);
-      setReadStatus(err.message);
+      if (err.name === 'AbortError' || !playback.isPlaying || generation !== playbackGeneration) return;
+      pauseReading();
+      // Keep both the clip and its position available for a user-initiated retry.
+      playbackPhase = 'error';
+      setReadStatus(err.name === 'NotAllowedError'
+        ? 'لم يسمح Safari بتشغيل الصوت. اضغط تشغيل للمتابعة.'
+        : err instanceof TypeError ? 'تعذر الاتصال بخادم الصوت. تحقق من الشبكة واضغط إعادة المحاولة؛ المقاطع السابقة محفوظة.'
+        : err.message || 'تعذر تحميل الصوت. تحقق من الاتصال واضغط تشغيل لإعادة المحاولة.');
+      refreshRemoteStatus(true);
     }
   }
 
@@ -1225,13 +1327,15 @@
     for (let i = Math.max(0, startBlockIdx); i < allBlocks.length && batch.length < 24; i++) {
       endIdx = i;
       const text = extractCleanBlockText(allBlocks[i]).trim();
-      if (text) batch.push({ blockIndex: i, text });
+      if (text) batch.push({ blockIndex: i, text, isHeading: /^H[1-4]$/.test(allBlocks[i].tagName) });
     }
     const useFullPageChunks = settings.ttsEngine === 'gemini-tts' || (settings.ttsEngine !== 'chirp3' && !settings.googleTtsApiKey);
     const chunkOpts = useFullPageChunks
       ? { targetChars: Core.LIMITS.GEMINI_TTS_TARGET_CHARS, maxChars: Core.LIMITS.GEMINI_TTS_MAX_CHARS }
       : { targetChars: Core.LIMITS.CHUNK_TARGET_CHARS, maxChars: Core.LIMITS.CHUNK_MAX_CHARS };
-    const { chunks, totalSavedByClean } = Core.chunkParagraphs(batch, chunkOpts);
+    const packed = Core.buildChapterSegments([{ id: 'page', title: 'مقطع القراءة', paragraphs: batch }], { ...chunkOpts, efficientPacking: true });
+    const chunks = packed.chapters[0]?.parts || [];
+    const totalSavedByClean = packed.totalSavedByClean;
     if (totalSavedByClean > 0) {
       persistQuota(tracker.recordCleanSavings(totalSavedByClean));
       renderQuotaUI();
@@ -1268,7 +1372,7 @@
   }
 
   function syncVisualPageToChunk(chunk) {
-    if (!settings.autoTurnPage || document.hidden || !chunk?.blockIndexes?.length) return;
+    if (document.body.dataset.edition === 'audio' || !settings.autoTurnPage || document.hidden || !chunk?.blockIndexes?.length) return;
     const allBlocks = [...article.querySelectorAll('p,h1,h2,h3,h4,li')];
     const targetEl = allBlocks[chunk.blockIndexes[0]];
     if (!targetEl || !columnWindow) return;
@@ -1291,7 +1395,7 @@
       pauseReading();
       return;
     }
-    if (playback.isPaused && playback.pageNumber === app.state.currentPage && playback.chunks.length) {
+    if (playback.isPaused && (playback.mode === 'chapter' || playback.pageNumber === app.state.currentPage) && playback.chunks.length) {
       resumeReading();
       return;
     }
@@ -1304,7 +1408,6 @@
     }
     playback.isPlaying = true;
     playback.isPaused = false;
-    startKeepAlive();
     playCurrentChunk();
   }
 
@@ -1422,7 +1525,6 @@
 
   // Unlock HTMLAudioElement with valid silent WAVs on user gesture so iOS keeps background playback alive
   let silentPrimeUrl = null;
-  let keepAliveSilentUrl = null;
   function buildSilentWavUrl(sampleRate, durationSec) {
     const sampleCount = Math.max(1, Math.floor(sampleRate * durationSec));
     const dataLen = sampleCount * 2;
@@ -1442,39 +1544,12 @@
     return silentPrimeUrl;
   }
 
-  function getKeepAliveSilentWavUrl() {
-    if (!keepAliveSilentUrl) keepAliveSilentUrl = buildSilentWavUrl(8000, 1.0);
-    return keepAliveSilentUrl;
-  }
-
-  function startKeepAlive() {
-    try {
-      if (!keepAliveAudio.src) keepAliveAudio.src = getKeepAliveSilentWavUrl();
-      if (keepAliveAudio.paused) {
-        const p = keepAliveAudio.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      }
-    } catch {}
-  }
-
-  function stopKeepAlive() {
-    try {
-      if (!keepAliveAudio.paused) keepAliveAudio.pause();
-    } catch {}
-  }
-
   function primeAudioForMobile() {
+    // Never replace an existing clip when resuming at currentTime === 0.
     try {
-      startKeepAlive();
-      if (sharedAudio.paused && !sharedAudio.currentTime) {
+      if (!sharedAudio.getAttribute('src')) {
         sharedAudio.src = getSilentWavUrl();
-        const p = sharedAudio.play();
-        if (p && typeof p.then === 'function') p.catch(() => {});
-      }
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (Ctx) {
-        if (!audioCtx) audioCtx = new Ctx();
-        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        sharedAudio.play().catch(() => {});
       }
     } catch {}
   }
@@ -1741,7 +1816,7 @@
   }
 
   function renderChaptersList() {
-    if (!elChaptersList) return;
+    if (!elChaptersList || dock.hidden) return;
     const structure = buildActiveBookChapters();
     const book = window.BookLibrary.activeBook || {};
     elChaptersList.innerHTML = '';
@@ -1986,7 +2061,9 @@
       const used = Number(remoteUsage.geminiTtsDailyRequests) || 0;
       const cap = Number(remoteUsage.geminiTtsDailyCap) || 30;
       const pct = Math.min(100, Math.round((used / Math.max(1, cap)) * 100));
-      elChirpQuotaText.textContent = bypassed
+      elChirpQuotaText.textContent = remoteStatus?.audioDailyLimitEnabled === false
+        ? `Gemini TTS اليوم: ${used} طلب — دون حد يومي داخل التطبيق`
+        : bypassed
         ? `Gemini TTS اليوم: ${used} صفحة (الحد اليومي مفتوح)`
         : `Gemini TTS اليوم: ${used} / ${cap} صفحة`;
       elCacheSavedText.textContent = `تم توفير: ${fmt(snap.chirpSavedCacheChars + snap.chirpSavedCleanChars)} حرف`;
@@ -1997,7 +2074,7 @@
       const usedD = remoteUsage ? Number(remoteUsage.chirpDailyChars) : snap.chirpDailyChars;
       const capD = remoteUsage ? Number(remoteUsage.chirpDailyCap) : snap.safeDailyCap;
       const pct = Math.min(100, Math.round((usedM / Math.max(1, capM)) * 100));
-      const dailyLabel = bypassed ? `${fmt(usedD)} — مفتوح` : `${fmt(usedD)} / ${fmt(capD)}`;
+      const dailyLabel = remoteStatus?.audioDailyLimitEnabled === false || bypassed ? `${fmt(usedD)} — مفتوح` : `${fmt(usedD)} / ${fmt(capD)}`;
       elChirpQuotaText.textContent = `Chirp 3 HD الشهري: ${fmt(usedM)} / ${fmt(capM)} حرف (اليوم: ${dailyLabel})`;
       elCacheSavedText.textContent = `تم توفير: ${fmt(snap.chirpSavedCacheChars + snap.chirpSavedCleanChars)} حرف`;
       elChirpBar.style.width = `${pct}%`;
@@ -2107,7 +2184,6 @@
     stopAudioHardware();
     playback.isPlaying = true;
     playback.isPaused = false;
-    startKeepAlive();
     playCurrentChunk();
   });
   dock.querySelector('#vai-next-chunk').addEventListener('click', () => {
@@ -2117,7 +2193,6 @@
     stopAudioHardware();
     playback.isPlaying = true;
     playback.isPaused = false;
-    startKeepAlive();
     playCurrentChunk();
   });
   dock.querySelector('#vai-switch-to-discuss').addEventListener('click', () => switchTab('discuss'));
@@ -2195,6 +2270,32 @@
   });
 
   renderQuotaUI();
-  refreshCachedKeysAndChapters();
-  window.ReaderVoice = { openDock, switchTab, stopReading, togglePlayPause, playChapter, openChapter, startBatchConversion };
+  await refreshCachedKeysAndChapters();
+  window.ReaderVoice = {
+    resolveChapterId(id) { const chapter = buildActiveBookChapters().chapters.find(ch => ch.id === id || ch.mergedChapterIds?.includes(id)); return chapter?.id || id; },
+    refreshStatus: () => refreshRemoteStatus(true),
+    get quota() {
+      const local = tracker.getSnapshot(Date.now());
+      const usage = remoteStatus?.usage;
+      const now = new Date();
+      const dailyReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+      const monthlyReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+      return { usage: usage || null, local, updatedAt: remoteStatusAt, stale: remoteStatusError || !remoteStatusAt || Date.now() - remoteStatusAt > 120000,
+        persistent: remoteStatus?.kvPersistent === true, configured: remoteStatus?.secretsConfigured || null,
+        audioDailyLimitEnabled: remoteStatus?.audioDailyLimitEnabled !== false, bypassDaily: true, dailyReset: dailyReset.toISOString(), monthlyReset: monthlyReset.toISOString(),
+        batch: { running: batchState.running, total: batchState.totalParts, completed: batchState.completedParts, generated: batchState.newlyConverted, current: batchState.currentLabel } };
+    },
+    getChapterParts(chapterId) {
+      const chapter = buildActiveBookChapters().chapters.find(ch => ch.id === chapterId || ch.mergedChapterIds?.includes(chapterId));
+      return chapter ? chapter.parts.map((part, index) => ({ index, number: index + 1, preview: part.text.replace(/\s+/g, ' ').trim().slice(0, 110), cached: isPartCachedLocally(part) })) : [];
+    },
+    get chapters() { return buildActiveBookChapters().chapters.map(ch => ({ id: ch.id, title: ch.title, parts: ch.parts.length, cached: ch.parts.filter(isPartCachedLocally).length })); },
+    get snapshot() { return { chapterId: playback.chapterId, part: playback.chunkIndex, playing: playback.isPlaying, paused: playback.isPaused, text: playback.chunks[playback.chunkIndex]?.text || '', phase: playbackPhase, source: audioDelivery, storageAvailable: audioStorageAvailable, time: activeAudio?.currentTime || pendingPlaybackOffset || 0, duration: Number.isFinite(activeAudio?.duration) ? activeAudio.duration : 0, status: elReadStatus.textContent }; },
+    pause: pauseReading,
+    get playbackRate() { return sharedAudio.playbackRate; },
+    seekWhenReady(time) { pendingPlaybackOffset = Math.max(0, Number(time) || 0); },
+    seek(time) { if (activeAudio && Number.isFinite(activeAudio.duration)) activeAudio.currentTime = Math.max(0, Math.min(activeAudio.duration, time)); },
+    setPlaybackRate(rate) { sharedAudio.playbackRate = rate; sharedAudio.defaultPlaybackRate = rate; },
+    openDock, switchTab, stopReading, togglePlayPause, playChapter, openChapter, startBatchConversion };
+  window.dispatchEvent(new Event('reader-voice-ready'));
 })();

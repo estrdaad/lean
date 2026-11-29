@@ -441,13 +441,47 @@
     let totalChars = 0;
     let totalSavedByClean = 0;
 
-    (chapters || []).forEach((ch, chIdx) => {
+    const minChars = Math.min(200, Math.floor(maxChars / 3));
+    const preserved = new Set(options.preserveChapterIds || []);
+    const inputChapters = (chapters || []).map(ch => ({ ...ch, paragraphs: [...(ch.paragraphs || [])], mergedChapterIds: [...(ch.mergedChapterIds || [])] }));
+    if (options.efficientPacking) {
+      // TOC entries sometimes contain only a two-word heading: carry it into the next section.
+      for (let i = 0; i < inputChapters.length; i++) {
+        const ch = inputChapters[i];
+        const size = ch.paragraphs.map(p => cleanTextForTTS(p.text).text).join(' ').trim().length;
+        if (size >= minChars || inputChapters.length === 1 || preserved.has(ch.id)) continue;
+        const next = inputChapters[i + 1];
+        if (next && preserved.has(next.id)) continue;
+        if (!next && preserved.has(inputChapters[i - 1]?.id)) continue;
+        if (next) {
+          next.paragraphs.unshift(...ch.paragraphs);
+          next.mergedChapterIds.unshift(ch.id, ...ch.mergedChapterIds);
+        } else {
+          const previous = inputChapters[i - 1];
+          previous.paragraphs.push(...ch.paragraphs);
+          previous.mergedChapterIds.push(ch.id, ...ch.mergedChapterIds);
+        }
+        inputChapters.splice(i, 1); i--;
+      }
+    }
+    inputChapters.forEach((ch, chIdx) => {
+      const efficient = options.efficientPacking && !preserved.has(ch.id);
       const rawParts = [];
+
       let current = null;
       let chapterChars = 0;
       let chapterParagraphs = 0;
 
-      for (const item of ch.paragraphs || []) {
+      const units = [];
+      for (const paragraph of ch.paragraphs || []) {
+        const previous = units[units.length - 1];
+        if (efficient && previous?.endsWithHeading) {
+          previous.text += '\n' + paragraph.text;
+          if (Number.isInteger(paragraph.blockIndex)) previous.blockIndexes.push(paragraph.blockIndex);
+          previous.endsWithHeading = Boolean(paragraph.isHeading);
+        } else units.push({ ...paragraph, blockIndexes: Number.isInteger(paragraph.blockIndex) ? [paragraph.blockIndex] : [], endsWithHeading: Boolean(paragraph.isHeading) });
+      }
+      for (const item of units) {
         const { text, savedChars } = cleanTextForTTS(item.text);
         totalSavedByClean += savedChars;
         if (!text) continue;
@@ -459,7 +493,7 @@
           if (!current) {
             current = {
               text: piece,
-              blockIndexes: Number.isInteger(item.blockIndex) ? [item.blockIndex] : [],
+              blockIndexes: [...item.blockIndexes],
               paragraphCount: 1
             };
             continue;
@@ -467,21 +501,45 @@
           const combinedLen = current.text.length + 1 + piece.length;
           if (combinedLen <= targetChars || (current.text.length < 160 && combinedLen <= maxChars)) {
             current.text += '\n' + piece;
-            if (Number.isInteger(item.blockIndex) && !current.blockIndexes.includes(item.blockIndex)) {
-              current.blockIndexes.push(item.blockIndex);
-            }
+            for (const blockIndex of item.blockIndexes) if (!current.blockIndexes.includes(blockIndex)) current.blockIndexes.push(blockIndex);
             current.paragraphCount += 1;
           } else {
             rawParts.push(current);
             current = {
               text: piece,
-              blockIndexes: Number.isInteger(item.blockIndex) ? [item.blockIndex] : [],
+              blockIndexes: [...item.blockIndexes],
               paragraphCount: 1
             };
           }
         }
       }
       if (current) rawParts.push(current);
+      if (efficient) {
+        // Repair short heads/tails, even when the adjacent paragraph already fills the request.
+        for (let i = 0; i < rawParts.length && rawParts.length > 1; i++) {
+          if (rawParts[i].text.length >= minChars) continue;
+          const leftIndex = i < rawParts.length - 1 ? i : i - 1;
+          const left = rawParts[leftIndex], right = rawParts[leftIndex + 1];
+          const text = left.text + '\n' + right.text;
+          const metadata = { blockIndexes: [...new Set([...left.blockIndexes, ...right.blockIndexes])], paragraphCount: left.paragraphCount + right.paragraphCount };
+          if (text.length <= maxChars) {
+            rawParts.splice(leftIndex, 2, { ...metadata, text });
+            i = Math.max(-1, leftIndex - 1);
+          } else {
+            const midpoint = Math.floor(text.length / 2);
+            const lower = Math.max(minChars, text.length - maxChars);
+            const upper = Math.min(maxChars, text.length - minChars);
+            let cut = midpoint;
+            for (let distance = 0; distance <= upper - lower; distance++) {
+              const candidates = [midpoint + distance, midpoint - distance];
+              const found = candidates.find(pos => pos >= lower && pos <= upper && /\s/.test(text[pos]));
+              if (found !== undefined) { cut = found; break; }
+            }
+            if (/[\uD800-\uDBFF]/.test(text[cut - 1])) cut--;
+            rawParts.splice(leftIndex, 2, { ...metadata, text: text.slice(0, cut).trim() }, { ...metadata, text: text.slice(cut).trim() });
+          }
+        }
+      }
 
       const chapterId = String(ch.id || `chapter-${chIdx + 1}`);
       const chapterTitle = String(ch.title || `الفصل ${chIdx + 1}`).trim();
@@ -508,6 +566,7 @@
 
       builtChapters.push({
         id: chapterId,
+        mergedChapterIds: ch.mergedChapterIds,
         index: chIdx,
         title: chapterTitle,
         totalChars: chapterChars,

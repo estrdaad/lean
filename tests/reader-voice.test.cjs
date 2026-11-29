@@ -149,7 +149,7 @@ test('voice-bridge worker rejects over-limit text and enforces missing secret sa
   const reqTooLong = new Request('https://worker.test/tts', {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: 'https://estrdaad.github.io' },
-    body: JSON.stringify({ text: 'ب'.repeat(900) })
+    body: JSON.stringify({ text: 'ب'.repeat(2201) })
   });
   const resTooLong = await worker.fetch(reqTooLong, { GOOGLE_TTS_API_KEY: 'dummy' });
   assert.equal(resTooLong.status, 400);
@@ -328,4 +328,89 @@ test('buildChapterReflectionPayload includes clarification, critique, book conne
   assert.ok(userText.includes('من جيد إلى عظيم'));
   assert.ok(userText.includes('المبادئ'));
   assert.ok(!userText.includes('كتب أخرى في مكتبة القارئ يمكن الربط بها إذا كان الرابط حقيقيًا ومفيدًا: الشركة الناشئة المرنة'));
+});
+
+test('audio daily limits can be removed server-side while monthly and discussion limits remain', async () => {
+  const worker = (await import('../voice-bridge/worker.mjs')).default;
+  const originalFetch = global.fetch;
+  const env = { AUDIO_DAILY_LIMIT_DISABLED: 'true', GEMINI_API_KEY: 'test', GOOGLE_TTS_API_KEY: 'test', QUOTA_KV: { async get(key) { return key.startsWith('audio:') ? null : '900000'; }, async getWithMetadata() { return { value: null }; }, async put() {} } };
+  global.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { data: 'UklGRg==', mimeType: 'audio/wav' } }] } }] }), { headers: { 'content-type': 'application/json' } });
+  const request = path => new Request(`https://worker.test${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'اختبار الحد', payload: {} }) });
+  try {
+    assert.equal((await worker.fetch(request('/tts-gemini'), env)).status, 200);
+    assert.equal((await worker.fetch(request('/tts'), env)).status, 429);
+    const status = await (await worker.fetch(new Request('https://worker.test/status'), env)).json();
+    assert.equal(status.audioDailyLimitEnabled, false);
+    assert.equal(status.usage.geminiTtsDailyCap, null);
+    assert.equal(status.usage.chirpDailyCap, null);
+    assert.equal(status.usage.geminiDailyCap, 20);
+    assert.equal(status.usage.chirpMonthlyCap, 900000);
+  } finally { global.fetch = originalFetch; }
+});
+
+test('efficient audio packing combines a heading with a full-size following paragraph without tiny requests', () => {
+  const heading = 'عنوان الفصل';
+  const body = 'هذه جملة عربية متصلة تختبر دمج العنوان مع محتوى طويل دون فقد أي كلمة. '.repeat(42).trim();
+  const result = Core.buildChapterSegments([{id:'chapter',title:heading,paragraphs:[{text:heading,blockIndex:0,isHeading:true},{text:body,blockIndex:1}]}],{targetChars:1800,maxChars:2150,efficientPacking:true});
+  const parts = result.chapters[0].parts;
+  const normalize = text => text.replace(/\s+/g,' ').trim();
+  assert.equal(normalize(parts.map(p=>p.text).join(' ')),normalize(heading+' '+body));
+  assert.ok(parts[0].text.startsWith(heading));
+  assert.ok(parts.every(p=>p.text.length >= 200 && p.text.length <= 2150));
+});
+
+test('efficient audio packing carries title-only TOC sections forward and preserves their navigation aliases', () => {
+  const body = 'هذا متن الفصل الذي يلي عنوان الجزء ويجب أن يظهر معه في طلب واحد. '.repeat(12).trim();
+  const result = Core.buildChapterSegments([
+    {id:'part',title:'الجزء الثاني',paragraphs:[{text:'الجزء الثاني',blockIndex:0,isHeading:true}]},
+    {id:'chapter',title:'الفصل الأول',paragraphs:[{text:'الفصل الأول',blockIndex:1,isHeading:true},{text:body,blockIndex:2}]}
+  ],{efficientPacking:true});
+  assert.equal(result.chapters.length,1);
+  assert.equal(result.totalParts,1);
+  assert.equal(result.chapters[0].id,'chapter');
+  assert.deepEqual(result.chapters[0].mergedChapterIds,['part']);
+  assert.ok(result.chapters[0].parts[0].text.startsWith('الجزء الثاني الفصل الأول'));
+  assert.ok(result.chapters[0].parts[0].text.endsWith(body));
+});
+
+test('efficient audio packing repairs short tails and retains existing full-size text and cache keys', () => {
+  const full = 'نص محفوظ كامل لا ينبغي تغيير حدوده أو مفتاح التخزين. '.repeat(30).trim();
+  const remainder = 'نهاية قصيرة.';
+  const original = Core.buildChapterSegments([{id:'ch',paragraphs:[{text:full,blockIndex:0}]}]);
+  const efficient = Core.buildChapterSegments([{id:'ch',paragraphs:[{text:full,blockIndex:0}]}],{efficientPacking:true});
+  assert.equal(efficient.chapters[0].parts[0].text,original.chapters[0].parts[0].text);
+  assert.equal(Core.makeAudioCacheKey('engine','voice',1,efficient.chapters[0].parts[0].text),Core.makeAudioCacheKey('engine','voice',1,original.chapters[0].parts[0].text));
+  const text = 'فقرة طويلة تتجاوز السعة وتحتاج إلى تقسيم مضبوط. '.repeat(100).trim()+' '+remainder;
+  const result = Core.buildChapterSegments([{id:'ch',paragraphs:[{text,blockIndex:0}]}],{maxChars:2150,efficientPacking:true});
+  assert.ok(result.chapters[0].parts.every(p=>p.text.length>=200&&p.text.length<=2150));
+  assert.equal(result.chapters[0].parts.map(p=>p.text).join(' ').replace(/\s+/g,' '),text.replace(/\s+/g,' '));
+});
+
+test('cache-preserving packing retains every existing request boundary including short chapter titles', () => {
+  const chapters = [
+    {id:'title',paragraphs:[{text:'الجزء الأول',blockIndex:0,isHeading:true}]},
+    {id:'body',paragraphs:[{text:'عنوان الفصل',blockIndex:1,isHeading:true},{text:'نص محفوظ يجب الاحتفاظ بطلب تحويله الأصلي دون تعديل. '.repeat(60).trim(),blockIndex:2}]}
+  ];
+  const legacy = Core.buildChapterSegments(chapters);
+  const protectedPlan = Core.buildChapterSegments(chapters,{efficientPacking:true,preserveChapterIds:['title','body']});
+  assert.deepEqual(protectedPlan.chapters.map(ch=>ch.parts.map(p=>p.text)),legacy.chapters.map(ch=>ch.parts.map(p=>p.text)));
+  assert.deepEqual(protectedPlan.chapters.map(ch=>ch.id),['title','body']);
+});
+
+test('cloud audio inspection checks existing keys without downloading audio or calling the provider', async () => {
+  const worker = (await import('../voice-bridge/worker.mjs')).default;
+  const text = 'عنوان محفوظ';
+  const key = 'audio:gemini-tts:' + require('node:crypto').createHash('sha256').update(`gemini-tts-v3|Charon|${text}`).digest('hex');
+  let upstreamCalls=0, reads=0, writes=0;
+  const previousFetch=global.fetch;
+  global.fetch=async()=>{upstreamCalls++;throw new Error('Synthesis forbidden');};
+  const env={QUOTA_KV:{async list({prefix}){reads++;return {keys:prefix===key?[{name:key}]:[]};},async get(){throw new Error('Audio download forbidden');},async put(){writes++;}}};
+  try {
+    const response=await worker.fetch(new Request('https://worker.test/audio-cache-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({hashes:[{chirp:'1'.repeat(64),gemini:key.split(':').pop()},{chirp:'2'.repeat(64),gemini:'3'.repeat(64)}]})}),env);
+    assert.equal(response.status,200);
+    assert.deepEqual(await response.json(),{available:true,cached:[true,false]});
+    assert.equal(reads,4);
+    assert.equal(upstreamCalls,0);
+    assert.equal(writes,0);
+  } finally {global.fetch=previousFetch;}
 });

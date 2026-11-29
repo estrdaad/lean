@@ -1780,3 +1780,10 @@ body {overscroll-behavior:none;}
  .reader-column-stage {padding:0 12px;}
  .reader-column-window {width:100%;}
 }
+
+/* Reader typography preferences stay separate from audiobook controls. */
+body[data-reading-align="start"] #book-article p,
+body[data-reading-align="start"] #book-article li { text-align:start!important; text-align-last:start!important }
+.reading-comfort-controls {display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center}
+.reading-comfort-controls select {font:inherit;min-height:44px;border:1px solid var(--border-subtle);border-radius:10px;padding:8px;background:var(--bg-card);color:var(--text-main)}
+.reading-comfort-controls select:focus-visible {outline:3px solid var(--libby-teal);outline-offset:2px}
