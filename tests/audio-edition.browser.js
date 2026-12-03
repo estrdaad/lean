@@ -20,7 +20,7 @@ async (hostPage) => {
   });
   await context.route('**/firebase-config.js', route => route.fulfill({ body: 'window.READER_FIREBASE_CONFIG = null;', contentType: 'text/javascript' }));
   try {
-    await page.goto('http://127.0.0.1:8087/?book=lean-startup&edition=audio');
+    await page.goto(new URL('/?book=lean-startup&edition=audio', hostPage.url()).href);
     await page.waitForFunction(() => window.ReaderVoice && !document.getElementById('audio-edition').hidden);
     const reading = await page.evaluate(() => JSON.stringify(window.LibbyApp.state.readingLocation));
     await page.locator('#ae-play').click();
@@ -54,7 +54,7 @@ async (hostPage) => {
     await page.locator('[data-action="library"]').click();
     await page.waitForSelector('.library-card');
     const cards = await page.locator('.library-card').count();
-    check(cards === 10, 'Expected a text and audio card for each of five books');
+    check(cards === 5, 'Expected one unified card for each of five books');
     await page.locator('[data-library-edition="audio"]').click();
     check(await page.locator('.library-card:visible').count() === 5, 'Audio filter failed');
     await page.locator('.library-card[data-edition="audio"] .library-card-open').nth(1).click();

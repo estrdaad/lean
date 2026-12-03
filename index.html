@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <link rel="icon" type="image/svg+xml" href="vendor/reader-book.svg">
-  <title>الشركة الناشئة المرنة — إريك ريس (قارئ Libby)</title>
-  <meta name="description" content="نسخة قراءة عربية كاملة لكتاب الشركة الناشئة المرنة لإريك ريس داخل قارئ رقمي احترافي يحاكي منصة Libby بتقليب جانبي أفقي وغلاف ثلاثي الأبعاد وشريط تتبع دقيق.">
+  <title>مكتبة — مساحة لفكرة جديدة</title>
+  <meta name="description" content="مساحتك للقراءة والاستماع بالعربية. كتبك ومواضع قراءتك وأفكارك في مكان واحد.">
 
   <!-- Embedded Fonts & Stylesheets (Google Fonts loaded lazily in libby-reader.js when selected) -->
   <link rel="stylesheet" href="fonts.css">
@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="reader-design.css?v=20261126-10">
   <link rel="stylesheet" href="reader-voice.css?v=20261129-1">
   <link rel="stylesheet" href="audio-edition.css?v=3">
+  <link rel="stylesheet" href="library-redesign.css?v=20261203-1">
 </head>
 <body data-theme="warm" data-reader-font="book">
 
@@ -23,7 +24,7 @@
        ==================================================================== -->
   <section id="view-cover" aria-label="غلاف الكتاب">
     <header class="cover-view-top-bar">
-      <img class="reader-brand" src="vendor/reader-book.svg" width="32" height="32" alt="المكتبة">
+      <a class="app-wordmark" href="./" aria-label="مكتبة، الصفحة الرئيسية">مكتبة<span>مساحة لفكرة جديدة</span></a>
       <button type="button" class="btn-back-pill" data-open-library>المكتبة</button>
       <div class="cover-header-pause-slot" id="cover-header-pause-slot"></div>
     </header>
@@ -33,15 +34,18 @@
       <div class="cover-flat-showcase">
         <div class="cover-image-card">
           <img src="book-figures/cover.jpg" alt="غلاف النسخة الأصلية لكتاب الشركة الناشئة المرنة" class="cover-main-img" loading="eager">
+          <div class="editorial-cover detail-editorial-cover" aria-hidden="true"><span>مكتبة / مختارات</span><strong id="detail-cover-title"></strong><span id="detail-cover-author"></span></div>
           <div class="cover-card-gloss"></div>
         </div>
       </div>
 
       <!-- Book Info & Actions -->
       <div class="cover-meta-info">
+        <span class="section-eyebrow">على رفّك، وفي أفكارك</span>
         <h1 class="cover-book-title">الشركة الناشئة المرنة</h1>
         <p class="cover-book-author">إريك ريس (Eric Ries)</p>
         <div class="cover-book-badge">النسخة العربية الكاملة • 296 صفحة • الرسوم والحواشي كاملة</div>
+        <div class="detail-progress"><progress id="detail-progress" max="100" value="0" aria-label="تقدم القراءة"></progress><p id="detail-progress-label"></p></div>
 
         <div class="cover-btn-row">
           <button type="button" class="btn-read-now-big" id="btn-start-reading">
@@ -49,6 +53,7 @@
             <span id="btn-start-reading-text">متابعة القراءة</span>
           </button>
         </div>
+        <div class="detail-more"><button type="button" class="library-button" id="detail-toc">فهرس الكتاب</button><button type="button" class="library-button" id="detail-pdf">تصدير PDF</button></div>
       </div>
     </div>
   </section>
@@ -95,6 +100,8 @@
       </div>
     </header>
 
+    <aside class="reading-sidebar" id="reading-sidebar" aria-label="فهرس الكتاب"><div class="reading-sidebar-heading"><h2>فهرس الكتاب</h2><button type="button" id="reading-sidebar-close" aria-label="إخفاء الفهرس">إغلاق</button></div><nav id="reading-chapters" aria-label="الفصول"></nav><button type="button" class="library-button" id="sidebar-audio">الكتاب الصوتي</button><button type="button" class="library-button" id="sidebar-discuss">مناقشة الكتاب</button></aside>
+
     <!-- Hanging Corner Bookmark Ribbon -->
     <div class="bookmark-corner-ribbon" id="bookmark-corner-ribbon" title="إشارة مرجعية محفوظة"></div>
 
@@ -126,6 +133,7 @@
 
     <!-- BOTTOM HUD BAR (مطابق تماماً لـ Libby في الصورتين 1 و 3) -->
     <footer class="reader-hud-bottom" id="reader-hud-bottom">
+      <div class="reading-page-actions"><button type="button" class="library-button" id="reader-prev-page">الصفحة السابقة</button><span id="reader-page-label" aria-live="polite"></span><button type="button" class="library-button" id="reader-next-page">الصفحة التالية</button></div>
       
       <!-- Teal Progress Timeline Scrubber -->
       <div class="libby-progress-track" id="libby-progress-track" title="اسحب أو انقر للتنقل السريع بين الصفحات والفصول">
@@ -314,14 +322,18 @@
   <div class="libby-toast" id="libby-toast" role="status" aria-live="polite"></div>
 
   <!-- Core Libby Reader Script -->
-  <section id="book-library" hidden role="dialog" aria-modal="true" aria-label="مكتبة الكتب" dir="rtl">
-    <header class="library-header"><div><span class="library-eyebrow">مساحتك للقراءة</span><h1>المكتبة</h1></div><button type="button" id="library-close" class="library-button">العودة إلى الكتاب</button></header>
-    <div class="library-actions"><button type="button" id="library-import" class="library-button primary">إضافة كتب</button><button type="button" id="library-export" class="library-button">تصدير المكتبة</button><input type="file" id="library-files" accept=".json,application/json" multiple hidden></div>
-    <p class="library-hint">كتب المستودع متاحة على جميع أجهزتك، ويتزامن تقدم القراءة تلقائيًا. الكتب التي تستوردها من جهازك تبقى محلية حتى تضيف ملفاتها إلى المستودع وفهرس الكتب.</p>
+  <section id="book-library" hidden aria-label="مكتبة الكتب" dir="rtl">
+    <div class="library-shell">
+    <header class="library-header"><a class="app-wordmark" href="./">مكتبة</a><nav class="library-top-nav" aria-label="التنقل الرئيسي"><a href="#library-grid" aria-current="page">المكتبة</a><button type="button" id="library-marks">علاماتي</button></nav><label class="library-search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><input id="library-search" type="search" placeholder="ابحث عن كتاب أو مؤلف" aria-label="ابحث عن كتاب أو مؤلف" autocomplete="off"></label><div class="library-actions"><button type="button" id="library-import" class="library-button">إضافة كتاب</button><details class="library-menu"><summary aria-label="خيارات المكتبة">خيارات</summary><div><button type="button" id="library-export" class="library-button">تصدير المكتبة</button><button type="button" id="library-close" class="library-button">العودة إلى الكتاب</button></div></details></div><input type="file" id="library-files" accept=".json,application/json" multiple hidden></header>
+    <div class="library-heading"><span class="section-eyebrow">مساحتك للقراءة والاستماع</span><h1>كل كتاب، بداية جديدة</h1></div>
+    <section class="library-resume" aria-label="متابعة كتابك"><div class="resume-cover editorial-cover" aria-hidden="true"><span>مكتبة / مختارات</span><strong id="resume-cover-title"></strong><span id="resume-cover-author"></span></div><div class="resume-info"><span class="section-eyebrow">تابع من حيث توقفت</span><h2 id="resume-title"></h2><p id="resume-author"></p><p class="resume-chapter" id="resume-chapter"></p></div><div class="resume-actions"><p id="resume-progress-label"></p><progress id="resume-progress" max="100" value="0" aria-label="تقدم القراءة"></progress><button type="button" class="library-button primary" id="resume-reading">متابعة القراءة</button><button type="button" class="library-button" id="resume-audio">الاستماع بدلًا من ذلك</button></div></section>
     <p id="library-status" role="status" aria-live="polite"></p>
     <p id="reader-sync-status" role="status" aria-live="polite">يُحفظ تقدم القراءة على هذا الجهاز.</p>
-    <div class="library-edition-filters" role="group" aria-label="نوع النسخة"><button type="button" class="library-button" data-library-edition="all" aria-pressed="true">الكل</button><button type="button" class="library-button" data-library-edition="text" aria-pressed="false">الكتب الإلكترونية</button><button type="button" class="library-button" data-library-edition="audio" aria-pressed="false">الكتب الصوتية</button></div>
+    <div class="library-shelf-heading"><h2>كتبك <span id="library-count"></span></h2><div class="library-edition-filters" role="group" aria-label="نوع النسخة"><button type="button" class="library-button" data-library-edition="all" aria-pressed="true">الكل</button><button type="button" class="library-button" data-library-edition="text" aria-pressed="false">إلكتروني</button><button type="button" class="library-button" data-library-edition="audio" aria-pressed="false">صوتي</button></div></div>
     <div id="library-grid"></div>
+    <div class="library-empty" id="library-empty" hidden><h2>لم نعثر على كتاب بهذا الاسم</h2><p>جرّب عنوانًا آخر أو ابحث باسم المؤلف.</p><button type="button" class="library-button" id="library-clear-search">مسح البحث</button></div>
+    <footer class="library-footer"><p>كتاب واحد، وطريقتان للاستمتاع به.</p><details><summary>عن المكتبة وحفظ التقدم</summary><p class="library-hint">الكتب المرفقة متاحة على أجهزتك، وتقدم القراءة متزامن ومشترك دون تسجيل دخول. الكتب المستوردة وإعدادات العرض ومواضع الاستماع تُحفظ على هذا الجهاز.</p></details></footer>
+    </div>
   </section>
   <dialog id="pdf-dialog" aria-labelledby="pdf-dialog-title" closedby="any">
     <header class="pdf-header"><div><h2 id="pdf-dialog-title">إعداد PDF</h2><p id="pdf-book-title"></p></div><form method="dialog"><button class="library-button" aria-label="إغلاق إعداد PDF">إغلاق</button></form></header>
@@ -348,17 +360,18 @@
     <p id="chatgpt-context-status" role="status"></p>
     <div style="display:flex;gap:12px;flex-wrap:wrap"><button type="button" id="chatgpt-copy" class="library-button">نسخ سياق المناقشة</button><a class="library-button" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">فتح ChatGPT</a><a class="library-button" href="chatgpt-setup.html" target="_blank" rel="noopener noreferrer">إعداد الاتصال</a></div>
   </dialog>
-  <script src="book-library.js?v=20261129-2"></script>
+  <script src="book-library.js?v=20261203-1"></script>
   <script src="vendor/floating-ui-core.js"></script>
   <script src="vendor/floating-ui-dom.js"></script>
   <script src="reader-design.js?v=20261126-10"></script>
-  <script src="libby-reader.js?v=20261129-3"></script>
+  <script src="libby-reader.js?v=20261203-1"></script>
   <script src="book-pdf.js"></script>
   <script src="firebase-config.js"></script>
   <script src="reader-sync.js"></script>
   <script src="reader-chatgpt.js"></script>
   <script src="reader-voice-core.js?v=20261129-7"></script>
   <script src="reader-voice.js?v=20261129-7"></script>
-  <script src="audio-edition.js?v=5"></script>
+  <script src="audio-edition.js?v=20261203-1"></script>
+  <script src="library-redesign.js?v=20261203-1"></script>
 </body>
 </html>

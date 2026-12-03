@@ -452,7 +452,7 @@
 
     const toggle = document.getElementById('reader-tools-toggle');
     toggle.classList.toggle('is-revealed', state.isHudVisible);
-    if (state.isHudVisible) toggle.focus({ preventScroll: true });
+    document.body.classList.toggle('reading-focus', !state.isHudVisible);
   }
 
   // --- Dynamic Chapter Markers along Timeline ---
@@ -608,14 +608,21 @@
   }
 
   // --- Modals Controller ---
+  let modalTrigger;
   function openModal(id) {
     closeModals();
+    modalTrigger = document.activeElement;
     const modal = document.getElementById(id);
-    if (modal) modal.classList.add('is-open');
+    if (modal) {
+      modal.classList.add('is-open');
+      const target = modal.querySelector('input:not([type="hidden"]), select, button, [tabindex="0"]');
+      target?.focus({ preventScroll: true });
+    }
   }
 
   function closeModals() {
     document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('is-open'));
+    modalTrigger?.focus({ preventScroll: true });
   }
 
   // --- Table of Contents Drawer ---
@@ -764,7 +771,17 @@
     list.innerHTML = '';
 
     const keys = Object.keys(state.bookmarks).map(k => parseInt(k, 10)).sort((a, b) => a - b);
-    if (keys.length === 0) {
+    if (state.pauseMarker) {
+      const marker = state.pauseMarker;
+      const li = document.createElement('li'); li.className = 'saved-reading-mark';
+      const open = document.createElement('button'); open.type = 'button'; open.className = 'toc-item-link';
+      open.textContent = `الصفحة المحفوظة: ${marker.page} — ${marker.snippet || 'متابعة القراءة'}`;
+      open.onclick = () => { closeModals(); resumeFromPauseMarker(); };
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'library-button';
+      remove.textContent = 'إزالة العلامة'; remove.onclick = () => { clearPauseMarker(); renderBookmarks(); };
+      li.append(open, remove); list.append(li);
+    }
+    if (keys.length === 0 && !state.pauseMarker) {
       list.innerHTML = `<li style="text-align:center;color:var(--text-muted);padding:1.5rem;">لا توجد إشارات مرجعية محفوظة بعد.</li>`;
       return;
     }
@@ -953,7 +970,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
 
     const toolsToggle = document.getElementById('reader-tools-toggle');
     const toolsPanel = document.getElementById('reader-tools-panel');
-    toolsPanel.append(document.getElementById('reader-hud-top'), document.getElementById('reader-hud-bottom'));
+    // Primary reading controls stay visible; the menu contains secondary actions.
     const closeTools = () => { toolsPanel.hidden = true; toolsToggle.setAttribute('aria-expanded', 'false'); toolsToggle.classList.remove('is-revealed'); };
     toolsToggle.addEventListener('click', () => {
       toolsToggle.classList.add('is-revealed');
@@ -1013,7 +1030,18 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
 
     // Keyboard Navigation (Strictly Horizontal)
     window.addEventListener('keydown', (e) => {
-      if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      const modal = document.querySelector('.modal-backdrop.is-open');
+      if (modal) {
+        if (e.key === 'Escape') closeModals();
+        if (e.key === 'Tab') {
+          const controls = [...modal.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]')].filter(el => !el.disabled && el.getClientRects().length);
+          const first = controls[0], last = controls[controls.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+        }
+        return;
+      }
+      if (document.activeElement.closest('button, a, input, select, textarea, summary, dialog')) return;
       if (document.body.dataset.edition === 'audio' || !viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
 
       if (e.key === 'ArrowLeft') {
@@ -1200,6 +1228,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
       updateCoverButton();
       saveState();
     },
+    openBookmarks() { renderBookmarks(); openModal('modal-bookmarks'); },
     openReader,
     openCover,
     goToPage,

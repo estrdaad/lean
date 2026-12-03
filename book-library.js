@@ -183,6 +183,7 @@
     };
   }
   function hydrateBook(book) {
+    try { storeSetting('reader-active-book', book.id); } catch (_) { /* Reading still works without localStorage. */ }
     const article = document.getElementById('book-article');
     article.innerHTML = book.contentHtml;
     article.dir = book.direction;
@@ -220,68 +221,93 @@
   function button(label, action) {
     const element = document.createElement('button'); element.type = 'button'; element.className = 'library-button'; element.textContent = label; element.onclick = action; return element;
   }
-  async function renderLibrary() {
-    grid.replaceChildren();
-    for (const book of await allBooks()) {
-      for (const edition of ['text', 'audio']) {
-        const card = document.createElement('article'); card.className = 'library-card'; card.dataset.edition = edition;
-        const image = document.createElement('img'); const source = book.assets[book.cover] || book.cover;
-        image.src = source || 'vendor/reader-book.svg'; image.alt = source ? `غلاف ${book.title}` : '';
-        if (!source) image.className = 'library-cover-placeholder';
-        const title = document.createElement('h2');
-        const openEdition = mode => {
-          if (busy) return;
-          if (book.id === activeBook.id) {
-            closeLibrary();
-            if (mode === 'audio') window.AudioEdition?.open();
-            else { window.AudioEdition?.close(); window.LibbyApp.openCover(); }
-            return;
-          }
-          const nextURL = new URL(location.href);
-          for (const key of ['chapter', 'block', 'offset']) nextURL.searchParams.delete(key);
-          nextURL.searchParams.set('book', book.id);
-          nextURL.searchParams.set('edition', mode);
-          nextURL.hash = '';
-          location.assign(nextURL.href);
-        };
-        const open = button(book.title, () => openEdition(edition));
-        open.setAttribute('aria-label', `${book.title} — ${edition === 'audio' ? 'الكتاب الصوتي' : 'الكتاب'}`);
-        open.className = 'library-card-open'; title.append(open);
-        const author = document.createElement('p'); author.textContent = book.author;
-        const progress = document.createElement('p'); progress.className = 'library-progress';
-        const page = Number(setting(bookKey(book.id, 'page'))) || 1;
-        progress.textContent = page > 1 ? `آخر موضع قراءة: ص. ${page}` : 'جاهز للقراءة';
-        const actions = document.createElement('div'); actions.className = 'library-card-actions';
-        const badge = document.createElement('span'); badge.className = 'library-edition'; badge.textContent = edition === 'audio' ? '◉ كتاب صوتي' : '▤ كتاب إلكتروني';
-        if (edition === 'audio') {
-          let audioProgress; try { audioProgress = JSON.parse(setting(`reader-audio-${book.id}-progress`) || 'null'); } catch {}
-          progress.textContent = audioProgress ? `متابعة الاستماع · المقطع ${Number(audioProgress.part || 0) + 1}` : 'جاهز للاستماع · صوت مولّد آليًا';
-        }
-        actions.append(button(edition === 'audio' ? 'استماع' : 'قراءة', () => openEdition(edition)));
-        if (edition === 'text') actions.append(button('PDF', async () => {
-          try { await window.BookPDF.open(await loadBook(book)); }
-          catch (error) { report(error.message, true); }
-        }));
-        card.append(image, badge, title, author, progress, actions); grid.append(card);
+  function openBook(book, edition = 'text', resume = false) {
+    if (busy) return;
+    if (book.id === activeBook.id) {
+      closeLibrary();
+      if (edition === 'audio') window.AudioEdition?.open();
+      else {
+        window.AudioEdition?.close();
+        if (resume) window.LibbyApp.openReader(); else window.LibbyApp.openCover();
       }
+      return;
+    }
+    const url = new URL(location.href);
+    for (const key of ['chapter', 'block', 'offset', 'view']) url.searchParams.delete(key);
+    url.searchParams.set('book', book.id);
+    url.searchParams.set('edition', edition);
+    if (resume) url.searchParams.set('view', 'reader');
+    url.hash = '';
+    location.assign(url.href);
+  }
+  function editorialCover(book) {
+    const cover = document.createElement('div'); cover.className = 'editorial-cover'; cover.setAttribute('aria-hidden', 'true');
+    const eyebrow = document.createElement('span'); eyebrow.textContent = 'مكتبة / مختارات';
+    const title = document.createElement('strong'); title.textContent = book.title;
+    const author = document.createElement('span'); author.textContent = book.author.replace(/\s*\([^)]*\)/g, '');
+    cover.append(eyebrow, title, author); return cover;
+  }
+  let editionFilter = 'all', searchQuery = '';
+  const normalizeSearch = value => value.normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').toLocaleLowerCase('ar');
+  async function renderLibrary() {
+    const books = await allBooks();
+    grid.replaceChildren();
+    for (const book of books) {
+      const card = document.createElement('article'); card.className = 'library-card'; card.dataset.book = book.id;
+      card.dataset.search = normalizeSearch(book.title + ' ' + book.author);
+      const title = document.createElement('h2');
+      const open = button(book.title, () => openBook(book, editionFilter === 'audio' ? 'audio' : 'text'));
+      open.className = 'library-card-open'; open.setAttribute('aria-label', 'فتح ' + book.title); title.append(open);
+      const author = document.createElement('p'); author.className = 'library-author'; author.textContent = book.author.replace(/\s*\([^)]*\)/g, '');
+      const progress = document.createElement('p'); progress.className = 'library-progress';
+      const page = Number(setting(bookKey(book.id, 'page'))) || 1;
+      progress.textContent = page > 1 ? `آخر موضع: الصفحة ${page.toLocaleString('ar-SA')}` : 'ابدأ فكرة جديدة';
+      const badge = document.createElement('span'); badge.className = 'library-edition'; badge.textContent = 'إلكتروني · صوتي';
+      const actions = document.createElement('div'); actions.className = 'library-card-actions';
+      const read = button('قراءة', () => openBook(book, 'text')); read.dataset.cardRead = '';
+      const audio = button('استماع', () => openBook(book, 'audio')); audio.dataset.cardAudio = '';
+      actions.append(read, audio);
+      card.append(editorialCover(book), title, author, badge, progress, actions); grid.append(card);
     }
     applyEditionFilter();
+    window.dispatchEvent(new CustomEvent('library-rendered', { detail: { count: books.length } }));
   }
-  let editionFilter = 'all';
   function applyEditionFilter() {
-    grid.querySelectorAll('.library-card').forEach(card => { card.hidden = editionFilter !== 'all' && card.dataset.edition !== editionFilter; });
+    const query = normalizeSearch(searchQuery.trim());
+    let count = 0;
+    grid.querySelectorAll('.library-card').forEach(card => {
+      card.hidden = !card.dataset.search.includes(query);
+      card.dataset.edition = editionFilter;
+      card.querySelector('[data-card-read]').hidden = editionFilter === 'audio';
+      card.querySelector('[data-card-audio]').hidden = editionFilter === 'text';
+      if (!card.hidden) count++;
+    });
     document.querySelectorAll('[data-library-edition]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.libraryEdition === editionFilter)));
+    document.getElementById('library-count').textContent = `· ${count.toLocaleString('ar-SA')} عناوين`;
+    document.getElementById('library-empty').hidden = count !== 0;
   }
   document.querySelectorAll('[data-library-edition]').forEach(btn => btn.addEventListener('click', () => { editionFilter = btn.dataset.libraryEdition; applyEditionFilter(); }));
-  function closeLibrary() { view.hidden = true; lastLibraryTrigger?.focus(); }
+  document.getElementById('library-search').addEventListener('input', event => { searchQuery = event.target.value; applyEditionFilter(); });
+  document.getElementById('library-clear-search').addEventListener('click', () => {
+    searchQuery = ''; document.getElementById('library-search').value = ''; applyEditionFilter(); document.getElementById('library-search').focus();
+  });
+  function closeLibrary() {
+    view.hidden = true;
+    document.querySelectorAll('#view-cover,#view-reader').forEach(el => { el.inert = false; });
+    if (lastLibraryTrigger?.isConnected && !view.contains(lastLibraryTrigger)) lastLibraryTrigger.focus();
+    window.dispatchEvent(new Event('library-closed'));
+  }
   async function openLibrary() {
+    if (window.AudioEdition && document.body.dataset.edition === 'audio') window.AudioEdition.close();
     lastLibraryTrigger = document.activeElement;
     view.hidden = false;
+    document.querySelectorAll('#view-cover,#view-reader').forEach(el => { el.inert = true; });
     document.querySelectorAll('.modal-backdrop').forEach(modal => modal.classList.remove('is-open'));
     document.getElementById('reader-tools-panel').hidden = true;
     document.getElementById('reader-tools-toggle').setAttribute('aria-expanded', 'false');
     try { await renderLibrary(); } catch (_) { report('تعذر قراءة المكتبة. حاول إعادة فتح الصفحة.', true); }
-    document.getElementById('library-close').focus();
+    window.dispatchEvent(new Event('library-opened'));
+    document.getElementById('library-search').focus({ preventScroll: true });
   }
   async function importFiles(files) {
     if (busy || !files.length) return;
@@ -326,6 +352,7 @@
         .catch(() => {
           hostedBooks = [{ id: DEFAULT_ID, title: 'الشركة الناشئة المرنة', author: 'إريك ريس', hostedPath: 'books/lean-startup.json', assets: {}, cover: '' }];
         });
+      catalogPromise.then(() => { if (!view.hidden) renderLibrary().catch(() => {}); });
 
       if (localMatch) {
         activeBook = localMatch;
@@ -366,13 +393,13 @@
     view.addEventListener('keydown', event => {
       if (event.key === 'Escape') closeLibrary();
       if (event.key === 'Tab') {
-        const controls = [...view.querySelectorAll('button:not(:disabled)')];
+        const controls = [...view.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href], summary')].filter(el => el.getClientRects().length);
         const first = controls[0], last = controls[controls.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }
     });
   }
-  window.BookLibrary = { get activeBook() { return activeBook; }, open: openLibrary };
+  window.BookLibrary = { get activeBook() { return activeBook; }, open: openLibrary, close: closeLibrary, openBook, editorialCover };
   window.BookLibrary.ready = initialize();
 })();

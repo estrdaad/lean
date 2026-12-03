@@ -8,19 +8,18 @@
   screen.id = 'audio-edition'; screen.hidden = true; screen.dir = 'rtl';
   screen.setAttribute('aria-label', 'الكتاب الصوتي');
   screen.innerHTML = `
-    <header class="ae-header"><button data-action="library">← المكتبة</button><span>الكتاب الصوتي</span><button data-action="text">فتح الكتاب</button></header>
+    <header class="ae-header"><button data-action="library">المكتبة</button><a class="app-wordmark" href="./">مكتبة</a><button data-action="text">قراءة النص</button></header>
+    <div class="ae-intro"><span class="section-eyebrow">الكتاب الصوتي</span><h1>استمع، وخذ الفكرة معك</h1></div>
     <div class="ae-layout">
       <main class="ae-main">
-        <div class="ae-art" aria-hidden="true"><span>كتابك، بصوت</span><strong class="ae-cover-title"></strong><span class="ae-cover-author"></span><div class="ae-wave">▂ ▄ ▆ ▃ █ ▅ ▂ ▇ ▄ ▆ ▃</div></div>
-        <p class="ae-eyebrow">مساحة الاستماع</p><h1 id="ae-title"></h1><p id="ae-author"></p>
-        <h2 id="ae-current"></h2><p id="ae-part"></p><button data-action="parts" class="ae-show-parts">عرض مقاطع الفصل</button>
+        <div class="ae-book-info"><div class="ae-art editorial-cover" aria-hidden="true"><span>مكتبة / مختارات</span><strong class="ae-cover-title"></strong><span class="ae-cover-author"></span></div><div class="ae-book-heading"><p class="ae-eyebrow">مساحة الاستماع</p><h2 id="ae-title"></h2><p id="ae-author"></p><h2 id="ae-current"></h2><p id="ae-part"></p><button data-action="parts" class="ae-show-parts">عرض مقاطع الفصل</button></div></div>
         <label class="ae-seek-label" for="ae-seek">موضع التشغيل داخل المقطع</label>
         <input id="ae-seek" type="range" min="0" max="1" value="0" step="1" dir="ltr" disabled>
         <div class="ae-times" dir="ltr"><span id="ae-elapsed">0:00</span><span id="ae-duration">0:00</span></div>
         <div class="ae-transport" dir="ltr"><button data-action="previous" aria-label="المقطع السابق">|◀</button><button data-action="back" aria-label="رجوع 15 ثانية">↶ 15</button><button data-action="play" id="ae-play" aria-label="تشغيل">▶</button><button data-action="forward" aria-label="تقديم 15 ثانية">15 ↷</button><button data-action="next" aria-label="المقطع التالي">▶|</button></div>
         <div class="ae-options"><label>السرعة<select id="ae-rate"><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select></label><label>مؤقّت النوم<select id="ae-sleep"><option value="0">متوقف</option><option value="15">15 دقيقة</option><option value="30">30 دقيقة</option><option value="60">60 دقيقة</option><option value="chapter">نهاية الفصل</option></select></label><button data-action="bookmark">＋ حفظ علامة</button></div>
         <div class="ae-delivery"><strong id="ae-source"></strong><p id="ae-storage" hidden></p><p id="ae-status" role="status" aria-live="polite"></p><button data-action="retry" id="ae-retry" hidden>إعادة المحاولة من موضعي</button></div><p id="ae-timer"></p>
-        <section class="ae-quota" aria-labelledby="ae-quota-title"><div class="ae-quota-heading"><h2 id="ae-quota-title">رصيد التحويل الصوتي</h2><button data-action="refresh-quota">تحديث الرصيد</button></div><p id="ae-quota-freshness" role="status"></p><p id="ae-quota-chirp"></p><p id="ae-quota-gemini"></p><p id="ae-quota-reset"></p><p id="ae-quota-local"></p><p id="ae-batch-status"></p><small>هذه حدود التحويل التي يفرضها التطبيق. المقاطع المحفوظة لا تستهلك تحويلًا جديدًا. قد يفرض مزوّد الصوت حدودًا إضافية.</small></section>
+        <details class="ae-advanced"><summary>رصيد التحويل وتفاصيل الاستخدام</summary><section class="ae-quota" aria-labelledby="ae-quota-title"><div class="ae-quota-heading"><h2 id="ae-quota-title">رصيد التحويل الصوتي</h2><button data-action="refresh-quota">تحديث الرصيد</button></div><p id="ae-quota-freshness" role="status"></p><p id="ae-quota-chirp"></p><p id="ae-quota-gemini"></p><p id="ae-quota-reset"></p><p id="ae-quota-local"></p><p id="ae-batch-status"></p><small>المقاطع المحفوظة لا تستهلك تحويلًا جديدًا. قد يفرض مزوّد الصوت حدودًا إضافية.</small></section></details>
         <details class="ae-transcript"><summary>النص المسموع</summary><p id="ae-transcript"></p></details>
         <p class="ae-note">قراءة صوتية مولّدة آليًا. يُجهّز الصوت عند الطلب ويُحفظ محليًا؛ قد يحتاج المقطع غير المحفوظ إلى اتصال. تقدم الاستماع مستقل عن تقدم القراءة.</p>
       </main>
@@ -72,7 +71,8 @@
     $('current').textContent = chapter?.title || 'لا توجد فصول صوتية';
     const part = state.chapterId === selected ? state.part : saved.part || 0;
     $('part').textContent = chapter ? `المقطع ${Math.min(part + 1, chapter.parts)} من ${chapter.parts}` : '';
-    $('play').textContent = state.playing ? 'Ⅱ' : '▶';
+    const playIcon = window.ReaderIcons?.[state.playing ? 'pause' : 'play'];
+    if (playIcon) $('play').innerHTML = playIcon; else $('play').textContent = state.playing ? 'Ⅱ' : '▶';
     $('play').setAttribute('aria-label', state.playing ? 'إيقاف مؤقت' : 'تشغيل');
     $('seek').disabled = !state.duration;
     if (!seeking) { $('seek').max = state.duration || 1; $('seek').value = state.time; }
@@ -229,8 +229,8 @@
     $('title').textContent = book.title; $('author').textContent = book.author;
     screen.querySelector('.ae-cover-title').textContent = book.title; screen.querySelector('.ae-cover-author').textContent = book.author;
     document.getElementById('btn-voice-read')?.addEventListener('click', open);
-    const coverButton = document.createElement('button'); coverButton.type = 'button'; coverButton.className = 'library-button'; coverButton.textContent = 'الكتاب الصوتي'; coverButton.onclick = open;
-    document.querySelector('.cover-meta-info')?.append(coverButton);
+    const coverButton = document.createElement('button'); coverButton.type = 'button'; coverButton.className = 'library-button detail-audio'; coverButton.textContent = 'الاستماع إلى الكتاب'; coverButton.onclick = open;
+    document.querySelector('.cover-btn-row')?.append(coverButton);
     if (new URLSearchParams(location.search).get('edition') === 'audio') open();
   }
   if (window.ReaderVoice) initialize(); else window.addEventListener('reader-voice-ready', initialize, { once: true });

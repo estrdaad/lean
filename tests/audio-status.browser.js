@@ -19,7 +19,7 @@ async (hostPage) => {
     return route.fulfill({body:wav,contentType:'audio/wav',headers:{'x-cache':source,'x-tts-engine':'chirp3','access-control-expose-headers':'x-cache, x-tts-engine'}});
   });
   try {
-    await page.goto('http://127.0.0.1:8087/?book=lean-startup&edition=audio');
+    await page.goto(new URL('/?book=lean-startup&edition=audio', hostPage.url()).href);
     await page.waitForFunction(()=>window.ReaderVoice && !document.getElementById('audio-edition').hidden);
     await page.waitForFunction(()=>window.ReaderVoice.quota.usage?.geminiTtsDailyRequests === 7);
     check((await page.locator('#ae-quota-gemini').textContent()).includes('٢٣'), 'Server remaining Gemini requests missing');
@@ -93,6 +93,7 @@ async (hostPage) => {
     await page.evaluate(()=>window.ReaderVoice.seek(29.9));
     await page.waitForFunction(id=>window.ReaderVoice.snapshot.chapterId!==id||window.ReaderVoice.snapshot.part>0,chapters[3].id);
     stage='quota-offline';statusOffline=true;
+    await page.locator('.ae-advanced > summary').click();
     await page.locator('[data-action="refresh-quota"]').click();
     await page.waitForFunction(()=>window.ReaderVoice.quota.stale);
     await page.waitForFunction(()=>document.getElementById('ae-quota-freshness').textContent.includes('آخر رصيد معروف'));
