@@ -25,7 +25,7 @@ async (hostPage) => {
     check(await page.locator('#view-reader.active').isVisible(), 'Reader must remain visible');
     await page.locator('#ae-play').click();
     await page.waitForFunction(() => ReaderVoice.snapshot.duration > 0);
-    await page.locator('[data-action="usage"]').click();
+    await page.evaluate(()=>ReaderSettings.open('audio'));
     await page.locator('#ae-rate').selectOption('1.5');
     check(await page.evaluate(() => ReaderVoice.playbackRate===1.5), 'Speed did not change');
     await page.locator('#settings-audio details>summary').click();
@@ -36,7 +36,8 @@ async (hostPage) => {
     check(await page.evaluate(() => ReaderVoice.snapshot.time >= 15), 'Seek failed');
     await page.evaluate(() => { const now=Date.now; Date.now=()=>now()+16*60000; });
     await page.waitForFunction(() => !ReaderVoice.snapshot.playing);
-    await page.locator('[data-action="parts"]').click();
+    await page.evaluate(()=>ReaderSettings.open('audio'));
+    await page.locator('#settings-audio [data-action="parts"]').click();
     check(await page.locator('#ae-chapter-dialog').evaluate(el=>el.open),'Chapter dialog missing');
     check(await page.locator('.ae-mark').count()===1,'Audio bookmark missing');
     const requestsBeforeExpand=audioRequests;
@@ -49,7 +50,8 @@ async (hostPage) => {
     check(await page.locator('.ae-part-button[aria-current="step"]').count()===1,'Current part not marked');
     await page.keyboard.press('Escape');
     await page.locator('#ae-play').click();
-    await page.locator('[data-action="close"]').click();
+    await page.evaluate(()=>ReaderSettings.open('audio'));
+    await page.locator('#settings-audio [data-action="close"]').click();
     check(await page.locator('#view-reader.active').isVisible(),'Closing audio closed text');
     check(!errors.length, errors.join('\n'));
     return {passed:true,checks:['unified reader','speed','seek','audio bookmarks','sleep timer','chapter expansion without synthesis','part selection','close player'],errors};

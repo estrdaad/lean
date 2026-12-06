@@ -457,3 +457,58 @@ body[data-unified-audio="true"] .chapter-progress { bottom:calc(105px + var(--in
 #modal-appearance .theme-pill-btn { color:var(--text-main); }
 .settings-body .vai-progress-fill { background:var(--libby-teal); }
 #audio-edition button:focus-visible, #audio-edition select:focus-visible, #audio-edition input:focus-visible { outline-color:var(--libby-teal); }
+
+/* Keep chapter dismissal reachable at every scroll position. */
+#ae-chapter-dialog { scroll-padding-top:86px; }
+#ae-chapter-dialog .ae-chapters-header { position:sticky; top:-22px; z-index:3; display:flex; align-items:center; justify-content:space-between; gap:12px; margin:-22px -22px 16px; padding:12px 18px; background:var(--bg-paper); border-bottom:1px solid var(--border-subtle); }
+#ae-chapter-dialog .ae-chapters-header h2 { margin:0; font-size:20px; }
+#audio-edition .ae-chapters-header button { display:grid; place-items:center; width:44px; height:44px; min-height:44px; padding:10px; border-radius:50%; background:var(--libby-teal-light); flex-shrink:0; }
+
+/* One settings entry, with every former toolbar action kept inside it. */
+#reader-hud-top { padding:16px 32px; }
+#reader-hud-top .hud-left-controls { width:auto; }
+#reader-hud-top .hud-right-controls { display:none; }
+#reader-hud-top .hud-title-badge { display:block; max-width:75%; }
+#reader-hud-top #btn-hud-appearance { min-width:44px; }
+.settings-action-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:8px 0 14px; }
+#modal-appearance .settings-action-grid button { display:flex; align-items:center; justify-content:center; gap:7px; width:100%; min-width:0; min-height:44px; height:auto; margin:0; padding:10px; border:0; border-radius:10px; font:13px/1.5 var(--ui-font); background:var(--libby-teal-light); color:var(--text-main); }
+#modal-appearance .settings-action-grid .reader-icon { width:17px; height:17px; flex-basis:17px; }
+#modal-appearance .settings-action-grid .control-label, #modal-appearance .settings-action-grid .hud-control-label { display:inline; font-size:12px; }
+#modal-appearance .settings-saved-page { grid-column:1/-1; border:0; margin:0; padding:8px; }
+#settings-discuss>#btn-gemini-discuss { align-self:flex-start; margin:12px 0; min-width:110px; }
+/* The chat is a task surface; configuration stays in settings. */
+#reader-chat-dialog { position:fixed; inset:0; margin:auto; width:min(540px,calc(100vw - 24px)); height:min(640px,85dvh); max-height:85dvh; padding:0; border:1px solid var(--border-subtle); border-radius:20px; background:var(--bg-paper); color:var(--text-main); font:14px/1.6 var(--ui-font); overflow:hidden; }
+#reader-chat-dialog[open] { display:flex; flex-direction:column; }
+#reader-chat-dialog::backdrop { background:#12291d66; backdrop-filter:blur(3px); }
+.reader-chat-header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-bottom:1px solid var(--border-subtle); flex-shrink:0; }
+.reader-chat-header>div:first-child { min-width:0; }
+.reader-chat-header h2 { font-size:20px; margin:0; }
+#reader-chat-context { font:11px/1.6 var(--ui-font); color:var(--text-secondary); text-align:start; text-indent:0; margin:4px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:270px; }
+.reader-chat-header>div:last-child { display:flex; gap:6px; }
+#reader-chat-dialog button { min-height:44px; min-width:44px; border:0; border-radius:10px; background:var(--libby-teal-light); color:var(--text-main); padding:10px; font:13px/1.5 var(--ui-font); }
+.reader-chat-header button { display:grid; place-items:center; }
+#reader-chat-dialog .vai-panel { display:flex; flex-direction:column; min-height:0; flex:1; padding:0; }
+#reader-chat-dialog .vai-quick-prompts { display:flex; gap:8px; padding:12px 16px 4px; flex-shrink:0; }
+#reader-chat-dialog .vai-chip { flex:1; padding:8px; font-size:12px; }
+#reader-chat-dialog .vai-chat-log { flex:1; min-height:0; max-height:none; overflow:auto; padding:16px; background:transparent; border:0; overscroll-behavior:contain; }
+#reader-chat-dialog .vai-chat-form { display:flex; align-items:center; gap:8px; padding:12px 16px max(12px,env(safe-area-inset-bottom)); margin:0; border-top:1px solid var(--border-subtle); flex-shrink:0; }
+#reader-chat-dialog .vai-chat-input { flex:1; min-width:0; min-height:44px; font:16px/1.5 var(--ui-font); background:var(--bg-app); color:var(--text-main); border:1px solid var(--border-subtle); border-radius:12px; padding:10px 12px; }
+#reader-chat-dialog .vai-msg { font:14px/1.9 var(--ui-font); overflow-wrap:anywhere; }
+@media(max-width:760px) {
+  .reading-page-actions #reader-prev-page, .reading-page-actions #reader-next-page { display:none; }
+  .reading-page-actions { justify-content:center; min-height:32px; }
+  #reader-hud-top { padding:14px 18px; height:72px; }
+  #reader-hud-top .hud-left-controls { width:auto; }
+  #reader-hud-top .hud-title-badge { text-align:start; }
+  #reader-hud-top .hud-book-name { font-size:13px; }
+  #reader-hud-top #btn-hud-appearance { width:44px; padding:10px; }
+  #reader-hud-top .hud-control-label { display:none; }
+  #reader-chat-dialog { width:100%; max-width:none; height:85dvh; max-height:85dvh; margin:auto 0 0; border-radius:22px 22px 0 0; }
+  #reader-chat-context { max-width:210px; }
+}
+#reader-hud-top { justify-content:space-between; }
+@media(max-width:760px) {
+  #reader-hud-bottom { height:44px; padding-block:4px; }
+  .reader-column-stage, body.sidebar-collapsed .reader-column-stage { bottom:56px; }
+  body[data-unified-audio="true"] .reader-column-stage { bottom:calc(56px + var(--inline-audio-height,180px)); }
+}

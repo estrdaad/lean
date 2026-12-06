@@ -57,7 +57,9 @@ async (hostPage) => {
     await page.waitForFunction(()=>window.ReaderVoice.snapshot.phase==='playing');
     check(await page.evaluate(()=>window.ReaderVoice.snapshot.source==='network'), 'New synthesis source missing');
     // Opening audio from the text reader must not leave its global swipe handler active.
-    await page.locator('#audio-edition [data-action="close"]').click();
+    await page.evaluate(()=>ReaderSettings.open('audio'));
+    await page.locator('#settings-audio [data-action="close"]').click();
+    await page.keyboard.press('Escape');
     await page.waitForFunction(()=>document.getElementById('reader-column-window').clientHeight>0);
     await page.evaluate(()=>{window.LibbyApp.goToPage(20);window.AudioEdition.open();});
     const textPage=await page.evaluate(()=>window.LibbyApp.state.currentPage);
@@ -93,7 +95,7 @@ async (hostPage) => {
     await page.evaluate(()=>window.ReaderVoice.seek(29.9));
     await page.waitForFunction(id=>window.ReaderVoice.snapshot.chapterId!==id||window.ReaderVoice.snapshot.part>0,chapters[3].id);
     stage='quota-offline';statusOffline=true;
-    await page.locator('#audio-edition [data-action="usage"]').click();
+    await page.evaluate(()=>ReaderSettings.open('audio'));
     await page.locator('[data-settings-tab=services]').click();
     await page.locator('#settings-usage>summary').click();
     await page.locator('[data-action="refresh-quota"]').click();
@@ -107,7 +109,7 @@ async (hostPage) => {
     await page.locator('#ae-play').click();
     await page.waitForFunction(()=>window.ReaderVoice.snapshot.phase==='playing');
     check(await page.evaluate(()=>window.ReaderVoice.snapshot.storageAvailable===false),'Unavailable storage was not detected');
-    await page.locator('#audio-edition [data-action="usage"]').click();
+    await page.evaluate(()=>ReaderSettings.open('audio'));
     await page.locator('[data-settings-tab=services]').click();
     await page.locator('#settings-usage>summary').click();
     check(await page.locator('#ae-storage').isVisible(),'Missing storage explanation');

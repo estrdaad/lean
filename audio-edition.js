@@ -22,7 +22,7 @@
         <section class="ae-quota" aria-labelledby="ae-quota-title"><div class="ae-quota-heading"><h2 id="ae-quota-title">رصيد التحويل الصوتي</h2><button data-action="refresh-quota">تحديث الرصيد</button></div><p id="ae-quota-freshness" role="status"></p><p id="ae-quota-chirp"></p><p id="ae-quota-gemini"></p><p id="ae-quota-reset"></p><p id="ae-quota-local"></p><p id="ae-batch-status"></p><small>المقاطع المحفوظة لا تستهلك تحويلًا جديدًا. قد يفرض مزوّد الصوت حدودًا إضافية.</small></section>
         <p>صوت مولّد آليًا، يُحفظ لإعادة الاستماع. موضع الاستماع مستقل عن القراءة.</p></dialog>
       </main>
-      <dialog id="ae-chapter-dialog" class="ae-sidebar" aria-label="فصول الكتاب الصوتية"><button data-action="close-chapters">إغلاق الفصول</button><h2>فصول الكتاب</h2><p>افتح الفصل واختر المقطع الذي تريد سماعه</p><div id="ae-chapters"></div><h2>علاماتك الصوتية</h2><div id="ae-bookmarks"></div><details><summary>إعدادات الصوت وتجهيز الفصول</summary><button data-action="settings">إعدادات الصوت</button><button data-action="prepare">تجهيز الكتاب للاستماع</button></details></dialog>
+      <dialog id="ae-chapter-dialog" class="ae-sidebar" aria-label="فصول الكتاب الصوتية"><header class="ae-chapters-header"><h2>فصول الكتاب</h2><button type="button" data-action="close-chapters" aria-label="إغلاق الفصول" title="إغلاق"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><p>افتح الفصل واختر المقطع الذي تريد سماعه</p><div id="ae-chapters"></div><h2>علاماتك الصوتية</h2><div id="ae-bookmarks"></div><details><summary>إعدادات الصوت وتجهيز الفصول</summary><button data-action="settings">إعدادات الصوت</button><button data-action="prepare">تجهيز الكتاب للاستماع</button></details></dialog>
     </div>`;
   document.body.append(screen);
   const $ = id => document.getElementById('ae-' + id);
@@ -220,7 +220,9 @@
     if (action === 'close-chapters') $('chapter-dialog').close();
     if (action === 'close') { close(); return; }
     const state = voice.snapshot;
+    if (action === 'parts' && screen.hidden) open();
     if (action === 'parts' && selected) {
+      window.ReaderSettings?.close();
       if (!$('chapter-dialog').open) $('chapter-dialog').showModal();
       const section = [...$('chapters').children].find(item => item.dataset.chapterId === selected);
       if (section) { section.open = true; fillParts(section); section.scrollIntoView({ block: 'start', behavior: 'instant' }); section.querySelector('summary').focus({ preventScroll: true }); followCurrent(true); }

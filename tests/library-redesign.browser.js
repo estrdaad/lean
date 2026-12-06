@@ -43,7 +43,7 @@ async (hostPage) => {
       check(await page.locator('#view-cover').isVisible(), 'Book detail did not open');
       await page.locator('#btn-start-reading').click();
       await page.waitForFunction(()=>window.LibbyApp.state.chapterPages.length>0 && !window.LibbyApp.state.layoutBusy);
-      await page.locator('#reader-next-page').click();
+      await page.evaluate(()=>LibbyApp.nextPage());
       const geometry = await page.evaluate(()=>{
         const stage=document.getElementById('reader-column-stage').getBoundingClientRect();
         const column=document.getElementById('reader-column-window').getBoundingClientRect();
@@ -56,17 +56,11 @@ async (hostPage) => {
       check(await page.evaluate(()=>document.body.dataset.theme)==='dark', 'Dark theme failed');
       await page.locator('[data-theme-val="sepia"]').click();
       await page.locator('#modal-appearance .btn-close-modal').click();
+      await page.evaluate(()=>ReaderSettings.open('reading'));
+      await page.locator('.settings-book-tools>summary').click();
       await page.locator('#btn-hud-bookmark').click();
       const saved = await page.evaluate(()=>JSON.stringify(LibbyApp.state.readingLocation));
-      if (!mobile) {
-        await page.locator('#reading-sidebar-close').click();
-        check(!await page.locator('#reading-sidebar').isVisible(), 'Sidebar did not collapse');
-        await page.locator('#btn-hud-toc').click();
-        await page.locator('#sidebar-audio').click();
-      } else {
-        await page.locator('#reader-tools-toggle').click();
-        await page.locator('#btn-voice-read').click();
-      }
+      await page.evaluate(()=>AudioEdition.open());
       await page.waitForSelector('#audio-edition:not([hidden])');
       check(generated===0, 'Opening audio generated content automatically');
       check(!await page.locator('#audio-edition').evaluate(el=>el.scrollWidth>el.clientWidth), 'Audio workspace overflows');

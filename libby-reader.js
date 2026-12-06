@@ -1042,6 +1042,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
         }
         return;
       }
+      if (document.querySelector('dialog[open]')) return;
       if (document.activeElement.closest('button, a, input, select, textarea, summary, dialog')) return;
       if (document.body.dataset.edition === 'audio' || !viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
 
