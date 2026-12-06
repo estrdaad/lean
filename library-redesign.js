@@ -44,7 +44,6 @@
     byId('reader-prev-page').onclick = () => window.LibbyApp.prevPage();
     byId('reader-next-page').onclick = () => window.LibbyApp.nextPage();
     byId('sidebar-audio').onclick = audio;
-    byId('sidebar-discuss').onclick = () => byId('btn-chatgpt-discuss').click();
     byId('reading-sidebar-close').onclick = () => { document.body.classList.add('sidebar-collapsed'); reflow(); byId('btn-hud-toc').focus(); };
     byId('btn-hud-toc').addEventListener('click', event => {
       if (!matchMedia('(min-width: 1100px)').matches) return;
@@ -76,8 +75,6 @@
       if (button && window.ReaderIcons?.[icon]) button.innerHTML = window.ReaderIcons[icon];
     }
     for (const [action, label] of [['back','رجوع ١٥ث'],['forward','تقديم ١٥ث']]) document.querySelector(`#audio-edition [data-action="${action}"]`).textContent = label;
-    const preview = document.createElement('div'); preview.className = 'appearance-preview'; preview.innerHTML = '<strong>مساحة هادئة للقراءة</strong><p>اختر ما يريح عينيك، وتابع من موضعك نفسه.</p>';
-    byId('modal-appearance').querySelector('.modal-sheet-body').prepend(preview);
     window.addEventListener('reader-progress-changed', updateProgress);
     window.addEventListener('library-opened', updateProgress);
     window.addEventListener('library-closed', updateProgress);

@@ -189,6 +189,7 @@
   }
 
   function openCover() {
+    if (window.AudioEdition?.isOpen) window.AudioEdition.close();
     if (viewReader) viewReader.classList.remove('active');
     if (viewCover) viewCover.classList.remove('hidden');
     updateCoverButton();
@@ -662,7 +663,7 @@
         closeModals();
         openReader(page);
         if (window.ReaderVoice && typeof window.ReaderVoice.playChapter === 'function') {
-          window.ReaderVoice.playChapter(ch.id);
+          window.AudioEdition?.playChapter(ch.id);
         }
       };
 
@@ -1072,7 +1073,7 @@ const btnAppearance = document.getElementById('btn-hud-appearance');
       isHorizontalGesture = false;
       readerTouchActive = false;
       if (document.body.dataset.edition === 'audio' || !viewReader || !viewReader.classList.contains('active') || state.layoutBusy || !document.getElementById('book-library').hidden) return;
-      if (e.target.closest('button, a, input, select, textarea, dialog, .modal-backdrop, .modal-sheet')) return;
+      if (e.target.closest('button, a, input, select, textarea, dialog, .modal-backdrop, .modal-sheet, #audio-edition')) return;
 
       if(e.touches.length !== 1) {isHorizontalGesture=false;return;}
       readerTouchActive = true;

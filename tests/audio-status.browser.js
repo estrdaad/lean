@@ -57,11 +57,11 @@ async (hostPage) => {
     await page.waitForFunction(()=>window.ReaderVoice.snapshot.phase==='playing');
     check(await page.evaluate(()=>window.ReaderVoice.snapshot.source==='network'), 'New synthesis source missing');
     // Opening audio from the text reader must not leave its global swipe handler active.
-    await page.locator('[data-action="text"]').click();
+    await page.locator('#audio-edition [data-action="close"]').click();
     await page.waitForFunction(()=>document.getElementById('reader-column-window').clientHeight>0);
     await page.evaluate(()=>{window.LibbyApp.goToPage(20);window.AudioEdition.open();});
     const textPage=await page.evaluate(()=>window.LibbyApp.state.currentPage);
-    await page.locator('.ae-art').evaluate(element=>{
+    await page.locator('.ae-main').evaluate(element=>{
       const touch=(x,y)=>({identifier:1,target:element,clientX:x,clientY:y,pageX:x,pageY:y,screenX:x,screenY:y});
       element.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,touches:[new Touch(touch(100,300))]}));
       element.dispatchEvent(new TouchEvent('touchmove',{bubbles:true,cancelable:true,touches:[new Touch(touch(220,310))]}));
@@ -75,7 +75,7 @@ async (hostPage) => {
     await page.evaluate(id=>window.ReaderVoice.playChapter(id),chapters[2].id);
     await page.waitForFunction(()=>window.ReaderVoice.snapshot.phase==='error');
     await page.waitForSelector('#ae-retry:not([hidden])');
-    check((await page.locator('#ae-status').textContent()).includes('تأخر'), 'Timeout explanation missing');
+    check((await page.locator('#ae-usage-status').textContent()).includes('تأخر'), 'Timeout explanation missing');
     stall=false;fail=false;
     await page.locator('#ae-retry').click();
     await page.waitForFunction(()=>window.ReaderVoice.snapshot.phase==='playing');
@@ -93,7 +93,9 @@ async (hostPage) => {
     await page.evaluate(()=>window.ReaderVoice.seek(29.9));
     await page.waitForFunction(id=>window.ReaderVoice.snapshot.chapterId!==id||window.ReaderVoice.snapshot.part>0,chapters[3].id);
     stage='quota-offline';statusOffline=true;
-    await page.locator('.ae-advanced > summary').click();
+    await page.locator('#audio-edition [data-action="usage"]').click();
+    await page.locator('[data-settings-tab=services]').click();
+    await page.locator('#settings-usage>summary').click();
     await page.locator('[data-action="refresh-quota"]').click();
     await page.waitForFunction(()=>window.ReaderVoice.quota.stale);
     await page.waitForFunction(()=>document.getElementById('ae-quota-freshness').textContent.includes('آخر رصيد معروف'));
@@ -105,6 +107,9 @@ async (hostPage) => {
     await page.locator('#ae-play').click();
     await page.waitForFunction(()=>window.ReaderVoice.snapshot.phase==='playing');
     check(await page.evaluate(()=>window.ReaderVoice.snapshot.storageAvailable===false),'Unavailable storage was not detected');
+    await page.locator('#audio-edition [data-action="usage"]').click();
+    await page.locator('[data-settings-tab=services]').click();
+    await page.locator('#settings-usage>summary').click();
     check(await page.locator('#ae-storage').isVisible(),'Missing storage explanation');
     check(await page.evaluate(()=>window.ReaderVoice.snapshot.source==='cloud-cache'),'Unavailable device storage prevented cloud reuse');
     check(errors.length===0,errors.join('\n'));

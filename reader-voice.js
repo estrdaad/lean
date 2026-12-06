@@ -1165,8 +1165,8 @@
     playCurrentChunk();
   }
 
-  function playChapter(chapterId, startPartIndex = 0, startTime = 0) {
-    if (document.body.dataset.edition !== 'audio') openDock('read');
+  function playChapter(chapterId, startPartIndex = 0, startTime = 0, startBlock = null) {
+    if (document.body.dataset.edition !== 'audio' && document.body.dataset.unifiedAudio !== 'true') openDock('read');
     const structure = buildActiveBookChapters();
     const chapter = structure.chapters.find(c => c.id === chapterId || c.mergedChapterIds?.includes(chapterId)) || structure.chapters[0];
     if (!chapter || !chapter.parts.length) {
@@ -1181,7 +1181,22 @@
     playback.chapterId = chapter.id;
     playback.chapterIndex = chapter.index;
     playback.chapterTitle = chapter.title;
-    playback.chunks = chapter.parts;
+    playback.chunks = chapter.parts.map(part => ({ ...part }));
+    playback.startBlock = null;
+    playback.startBlockPart = startPartIndex;
+    if (Number.isInteger(startBlock)) {
+      const block = [...article.querySelectorAll('p,h1,h2,h3,h4,li')][startBlock];
+      const part = playback.chunks[startPartIndex];
+      if (block && part?.blockIndexes.includes(startBlock)) {
+        const clean = Core.cleanTextForTTS(extractCleanBlockText(block)).text.trim();
+        const at = clean ? part.text.indexOf(clean.slice(0, 80)) : -1;
+        if (at >= 0) {
+          part.text = part.text.slice(at);
+          part.blockIndexes = part.blockIndexes.filter(index => index >= startBlock);
+          playback.startBlock = startBlock;
+        }
+      }
+    }
     playback.chunkIndex = Math.max(0, Math.min(chapter.parts.length - 1, startPartIndex));
     playback.lastBlockIndex = chapter.parts[chapter.parts.length - 1]?.blockIndexes?.slice(-1)[0] ?? -1;
     playback.pageNumber = app.state.currentPage;
@@ -2117,6 +2132,7 @@
   }
 
   function switchTab(tabName) {
+    if (window.ReaderSettings && (tabName === 'settings' || tabName === 'discuss')) { window.ReaderSettings.open(tabName === 'settings' ? 'services' : 'discuss', tabName === 'discuss'); return; }
     if (tabName === 'discuss' && playback.isPlaying) {
       pauseReading();
     }
@@ -2135,23 +2151,24 @@
   }
 
   function populateSettingsForm() {
-    dock.querySelector('#vai-set-proxy').value = settings.proxyUrl || '';
-    dock.querySelector('#vai-set-tts-key').value = settings.googleTtsApiKey || '';
-    dock.querySelector('#vai-set-gemini-key').value = settings.geminiApiKey || '';
-    dock.querySelector('#vai-set-engine').value = settings.ttsEngine || 'auto';
-    dock.querySelector('#vai-set-voice').value = settings.chirpVoice;
-    dock.querySelector('#vai-set-model').value = settings.geminiModel;
-    dock.querySelector('#vai-set-rate').value = settings.speakingRate;
-    dock.querySelector('#vai-rate-label').textContent = `${Number(settings.speakingRate).toFixed(2)}x`;
-    dock.querySelector('#vai-set-autoturn').checked = !!settings.autoTurnPage;
-    dock.querySelector('#vai-set-auto-reflection').checked = settings.autoChapterReflection !== false;
-    dock.querySelector('#vai-set-reflection-mode').value = settings.chapterReflectionMode || 'all';
-    dock.querySelector('#vai-set-auto-next-ch').checked = settings.autoNextChapter !== false;
-    dock.querySelector('#vai-set-concise').checked = !!settings.conciseDiscussion;
-    dock.querySelector('#vai-set-speak-reply').checked = !!settings.speakDiscussionReplies;
+    document.querySelector('#vai-set-proxy').value = settings.proxyUrl || '';
+    document.querySelector('#vai-set-tts-key').value = settings.googleTtsApiKey || '';
+    document.querySelector('#vai-set-gemini-key').value = settings.geminiApiKey || '';
+    document.querySelector('#vai-set-engine').value = settings.ttsEngine || 'auto';
+    document.querySelector('#vai-set-voice').value = settings.chirpVoice;
+    document.querySelector('#vai-set-model').value = settings.geminiModel;
+    document.querySelector('#vai-set-rate').value = settings.speakingRate;
+    document.querySelector('#vai-rate-label').textContent = `${Number(settings.speakingRate).toFixed(2)}x`;
+    document.querySelector('#vai-set-autoturn').checked = !!settings.autoTurnPage;
+    document.querySelector('#vai-set-auto-reflection').checked = settings.autoChapterReflection !== false;
+    document.querySelector('#vai-set-reflection-mode').value = settings.chapterReflectionMode || 'all';
+    document.querySelector('#vai-set-auto-next-ch').checked = settings.autoNextChapter !== false;
+    document.querySelector('#vai-set-concise').checked = !!settings.conciseDiscussion;
+    document.querySelector('#vai-set-speak-reply').checked = !!settings.speakDiscussionReplies;
   }
 
   function openDock(tabName = 'read') {
+    if (window.ReaderSettings && (tabName === 'settings' || tabName === 'discuss')) { window.ReaderSettings.open(tabName === 'settings' ? 'services' : 'discuss', tabName === 'discuss'); return; }
     dock.hidden = false;
     renderQuotaUI();
     refreshRemoteStatus();
@@ -2214,41 +2231,41 @@
     askGemini(val);
   });
 
-  dock.querySelector('#vai-set-rate').addEventListener('input', (e) => {
-    dock.querySelector('#vai-rate-label').textContent = `${Number(e.target.value).toFixed(2)}x`;
+  document.querySelector('#vai-set-rate').addEventListener('input', (e) => {
+    document.querySelector('#vai-rate-label').textContent = `${Number(e.target.value).toFixed(2)}x`;
   });
-  dock.querySelector('#vai-save-settings').addEventListener('click', () => {
+  document.querySelector('#vai-save-settings').addEventListener('click', () => {
     saveSettings({
-      proxyUrl: dock.querySelector('#vai-set-proxy').value.trim(),
-      googleTtsApiKey: dock.querySelector('#vai-set-tts-key').value.trim(),
-      geminiApiKey: dock.querySelector('#vai-set-gemini-key').value.trim(),
-      ttsEngine: dock.querySelector('#vai-set-engine').value,
-      chirpVoice: dock.querySelector('#vai-set-voice').value,
-      geminiModel: dock.querySelector('#vai-set-model').value,
-      speakingRate: Number(dock.querySelector('#vai-set-rate').value) || 1,
-      autoTurnPage: dock.querySelector('#vai-set-autoturn').checked,
-      autoChapterReflection: dock.querySelector('#vai-set-auto-reflection').checked,
-      chapterReflectionMode: dock.querySelector('#vai-set-reflection-mode').value,
-      autoNextChapter: dock.querySelector('#vai-set-auto-next-ch').checked,
-      conciseDiscussion: dock.querySelector('#vai-set-concise').checked,
-      speakDiscussionReplies: dock.querySelector('#vai-set-speak-reply').checked
+      proxyUrl: document.querySelector('#vai-set-proxy').value.trim(),
+      googleTtsApiKey: document.querySelector('#vai-set-tts-key').value.trim(),
+      geminiApiKey: document.querySelector('#vai-set-gemini-key').value.trim(),
+      ttsEngine: document.querySelector('#vai-set-engine').value,
+      chirpVoice: document.querySelector('#vai-set-voice').value,
+      geminiModel: document.querySelector('#vai-set-model').value,
+      speakingRate: Number(document.querySelector('#vai-set-rate').value) || 1,
+      autoTurnPage: document.querySelector('#vai-set-autoturn').checked,
+      autoChapterReflection: document.querySelector('#vai-set-auto-reflection').checked,
+      chapterReflectionMode: document.querySelector('#vai-set-reflection-mode').value,
+      autoNextChapter: document.querySelector('#vai-set-auto-next-ch').checked,
+      conciseDiscussion: document.querySelector('#vai-set-concise').checked,
+      speakDiscussionReplies: document.querySelector('#vai-set-speak-reply').checked
     });
     bookStructure = null;
     refreshCachedKeysAndChapters();
     setReadStatus('تم حفظ الإعدادات بنجاح.');
-    switchTab('read');
+    if (!window.ReaderSettings?.isOpen) switchTab('read');
   });
   if (elBatchConvertBtn) {
     elBatchConvertBtn.addEventListener('click', () => startBatchConversion('book'));
   }
-  dock.querySelector('#vai-clear-cache').addEventListener('click', async () => {
+  document.querySelector('#vai-clear-cache').addEventListener('click', async () => {
     await cacheClearAll();
     cachedAudioKeys = new Set();
     renderBatchProgressUI();
     renderChaptersList();
     setReadStatus('تم مسح الذاكرة المؤقتة للصوت.');
   });
-  dock.querySelector('#vai-clear-chat').addEventListener('click', () => {
+  document.querySelector('#vai-clear-chat').addEventListener('click', () => {
     discussion.history = [];
     discussion.cache.clear();
     elChatLog.innerHTML = '';
@@ -2272,6 +2289,15 @@
   renderQuotaUI();
   await refreshCachedKeysAndChapters();
   window.ReaderVoice = {
+    playFromBlock(blockIndex) {
+      if (!Number.isInteger(blockIndex) || blockIndex < 0) return false;
+      const chapter = buildActiveBookChapters().chapters.find(ch => ch.parts.some(part => part.blockIndexes.includes(blockIndex)));
+      if (!chapter) return false;
+      const index = chapter.parts.findIndex(part => part.blockIndexes.includes(blockIndex));
+      playChapter(chapter.id, index, 0, blockIndex);
+      return true;
+    },
+    populateSettingsForm,
     resolveChapterId(id) { const chapter = buildActiveBookChapters().chapters.find(ch => ch.id === id || ch.mergedChapterIds?.includes(id)); return chapter?.id || id; },
     refreshStatus: () => refreshRemoteStatus(true),
     get quota() {
@@ -2287,10 +2313,10 @@
     },
     getChapterParts(chapterId) {
       const chapter = buildActiveBookChapters().chapters.find(ch => ch.id === chapterId || ch.mergedChapterIds?.includes(chapterId));
-      return chapter ? chapter.parts.map((part, index) => ({ index, number: index + 1, preview: part.text.replace(/\s+/g, ' ').trim().slice(0, 110), cached: isPartCachedLocally(part) })) : [];
+      return chapter ? chapter.parts.map((part, index) => ({ index, number: index + 1, text: part.text, preview: part.text.replace(/\s+/g, ' ').trim().slice(0, 110), blockIndexes: [...part.blockIndexes], cached: isPartCachedLocally(part) })) : [];
     },
     get chapters() { return buildActiveBookChapters().chapters.map(ch => ({ id: ch.id, title: ch.title, parts: ch.parts.length, cached: ch.parts.filter(isPartCachedLocally).length })); },
-    get snapshot() { return { chapterId: playback.chapterId, part: playback.chunkIndex, playing: playback.isPlaying, paused: playback.isPaused, text: playback.chunks[playback.chunkIndex]?.text || '', phase: playbackPhase, source: audioDelivery, storageAvailable: audioStorageAvailable, time: activeAudio?.currentTime || pendingPlaybackOffset || 0, duration: Number.isFinite(activeAudio?.duration) ? activeAudio.duration : 0, status: elReadStatus.textContent }; },
+    get snapshot() { return { blockIndexes: [...(playback.chunks[playback.chunkIndex]?.blockIndexes || [])], startBlock: playback.chunkIndex === playback.startBlockPart ? playback.startBlock : null, chapterId: playback.chapterId, part: playback.chunkIndex, playing: playback.isPlaying, paused: playback.isPaused, text: playback.chunks[playback.chunkIndex]?.text || '', phase: playbackPhase, source: audioDelivery, storageAvailable: audioStorageAvailable, time: activeAudio?.currentTime || pendingPlaybackOffset || 0, duration: Number.isFinite(activeAudio?.duration) ? activeAudio.duration : 0, status: elReadStatus.textContent }; },
     pause: pauseReading,
     get playbackRate() { return sharedAudio.playbackRate; },
     seekWhenReady(time) { pendingPlaybackOffset = Math.max(0, Number(time) || 0); },

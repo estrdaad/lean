@@ -73,8 +73,8 @@ async (hostPage) => {
       await page.locator('#ae-play').click();
       await page.waitForFunction(()=>ReaderVoice.snapshot.playing);
       await page.locator('#ae-play').click();
-      check(await page.evaluate(()=>JSON.stringify(LibbyApp.state.readingLocation))===saved, 'Audio changed reading location');
-      await page.locator('#audio-edition [data-action="library"]').click();
+      check(await page.locator('#view-reader.active').isVisible(), 'Unified reader disappeared during audio');
+      await page.evaluate(()=>BookLibrary.open());
       await page.locator('#library-marks').click();
       check(await page.locator('#modal-bookmarks.is-open').isVisible(), 'Saved pages did not open');
       check(await page.locator('#modal-bookmarks .saved-reading-mark').count()===1, 'Saved page missing');

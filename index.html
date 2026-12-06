@@ -14,8 +14,8 @@
   <link rel="stylesheet" href="book-library.css">
   <link rel="stylesheet" href="reader-design.css?v=20261126-10">
   <link rel="stylesheet" href="reader-voice.css?v=20261129-1">
-  <link rel="stylesheet" href="audio-edition.css?v=3">
-  <link rel="stylesheet" href="library-redesign.css?v=20261203-1">
+  <link rel="stylesheet" href="audio-edition.css?v=20261206-parts">
+  <link rel="stylesheet" href="library-redesign.css?v=20261206-settings">
 </head>
 <body data-theme="warm" data-reader-font="book">
 
@@ -65,7 +65,7 @@
 
     <button id="reader-tools-toggle" type="button" aria-label="أدوات القراءة" aria-expanded="false" aria-controls="reader-tools-panel"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     <div id="chapter-progress" class="chapter-progress" aria-hidden="true"><span id="chapter-progress-title"></span><progress id="chapter-progress-value" max="100" value="0"></progress><span id="chapter-progress-label"></span></div>
-    <div id="reader-tools-panel" hidden><div id="saved-page-actions" hidden><span id="saved-page-label"></span><button type="button" id="btn-saved-page-return">العودة إليها</button><button type="button" id="btn-saved-page-remove">إزالة العلامة</button></div><button type="button" class="btn-pill-subtle" data-open-library>المكتبة</button><button type="button" class="btn-pill-subtle" id="btn-voice-read">الكتاب الصوتي</button><button type="button" class="btn-pill-subtle" id="btn-gemini-discuss">ناقش (Gemini)</button><button type="button" class="btn-pill-subtle" id="btn-chatgpt-discuss">ناقش في ChatGPT</button></div>
+    <div id="reader-tools-panel" hidden><div id="saved-page-actions" hidden><span id="saved-page-label"></span><button type="button" id="btn-saved-page-return">العودة إليها</button><button type="button" id="btn-saved-page-remove">إزالة العلامة</button></div><button type="button" class="btn-pill-subtle" data-open-library>المكتبة</button><button type="button" class="btn-pill-subtle" id="btn-voice-read">استماع</button><button type="button" class="btn-pill-subtle" id="btn-gemini-discuss">ناقش (Gemini)</button></div>
     <!-- TOP HUD BAR (Header) -->
     <header class="reader-hud-top" id="reader-hud-top">
       <div class="hud-right-controls">
@@ -100,7 +100,7 @@
       </div>
     </header>
 
-    <aside class="reading-sidebar" id="reading-sidebar" aria-label="فهرس الكتاب"><div class="reading-sidebar-heading"><h2>فهرس الكتاب</h2><button type="button" id="reading-sidebar-close" aria-label="إخفاء الفهرس">إغلاق</button></div><nav id="reading-chapters" aria-label="الفصول"></nav><button type="button" class="library-button" id="sidebar-audio">الكتاب الصوتي</button><button type="button" class="library-button" id="sidebar-discuss">مناقشة الكتاب</button></aside>
+    <aside class="reading-sidebar" id="reading-sidebar" aria-label="فهرس الكتاب"><div class="reading-sidebar-heading"><h2>فهرس الكتاب</h2><button type="button" id="reading-sidebar-close" aria-label="إخفاء الفهرس">إغلاق</button></div><nav id="reading-chapters" aria-label="الفصول"></nav><button type="button" class="library-button" id="sidebar-audio">استماع</button></aside>
 
     <!-- Hanging Corner Bookmark Ribbon -->
     <div class="bookmark-corner-ribbon" id="bookmark-corner-ribbon" title="إشارة مرجعية محفوظة"></div>
@@ -173,63 +173,32 @@
   <div class="modal-backdrop" id="modal-appearance" role="dialog" aria-modal="true" aria-labelledby="appearance-title">
     <div class="modal-sheet">
       <div class="modal-sheet-header">
-        <h2 class="modal-sheet-title" id="appearance-title">خيارات القراءة والمظهر</h2>
+        <h2 class="modal-sheet-title" id="appearance-title">الإعدادات</h2>
         <button type="button" class="btn-close-modal" aria-label="إغلاق">
           <svg class="libby-svg-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
 
-      <div class="modal-sheet-body">
-        <!-- Font Size Slider -->
-        <div class="setting-block">
-          <div class="setting-label">حجم الخط (<span id="font-size-val-display">19px</span>)</div>
-          <div class="font-slider-row">
-            <span class="slider-a-small">A</span>
-            <input type="range" class="font-size-range-input" id="font-size-range" aria-label="حجم خط القراءة" min="14" max="28" value="19" step="1">
-            <span class="slider-a-large">A</span>
-          </div>
-        </div>
-
-        <div class="setting-block reading-comfort-controls">
-          <label for="reader-line-spacing">تباعد السطور</label><select id="reader-line-spacing"><option value="1.65">متقارب</option><option value="2.05" selected>مريح</option><option value="2.4">واسع</option></select>
-          <label for="reader-text-alignment">محاذاة النص</label><select id="reader-text-alignment"><option value="justify">ضبط السطور</option><option value="start">بداية السطر</option></select>
-        </div>
-        <!-- Lighting Theme Selector -->
-        <div class="setting-block">
-          <div class="setting-label">نمط الإضاءة والألوان</div>
-          <div class="theme-pill-selector">
-            <button type="button" class="theme-pill-btn" data-theme-val="light">
-              <svg class="libby-svg-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-              <span>فاتح (Light)</span>
-            </button>
-            <button type="button" class="theme-pill-btn is-selected" data-theme-val="sepia">
-              <svg class="libby-svg-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
-              <span>ورقي دافئ (Sepia)</span>
-            </button>
-            <button type="button" class="theme-pill-btn" data-theme-val="dark">
-              <svg class="libby-svg-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-              <span>ليلي داكن (Dark)</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Font Choice -->
-        <div class="setting-block">
-          <div class="setting-label">نوع الخط</div>
-          <div class="font-pill-grid">
-            <button type="button" class="font-choice-btn is-selected" data-font-val="book">الخط الأصلي (SF Arabic)</button>
-            <button type="button" class="font-choice-btn" data-font-val="amiri">أميري (نسخي كلاسيكي)</button>
-            <button type="button" class="font-choice-btn" data-font-val="noto">نوتو نسخ (قراءة مطولة)</button>
-            <button type="button" class="font-choice-btn" data-font-val="cairo">كايرو (عصري وواضح)</button>
-            <button type="button" class="font-choice-btn" data-font-val="tajawal">تجوال (هندسي مريح)</button>
-            <button type="button" class="font-choice-btn" data-font-val="almarai">المراعي (حديث وأنيق)</button>
-            <button type="button" class="font-choice-btn" data-font-val="lateef">لطيف (رسم أصيل)</button>
-            <button type="button" class="font-choice-btn" data-font-val="rounded">مستدير (Rounded)</button>
-          </div>
-        </div>
-
-
+      <div class="settings-tabs" role="tablist" aria-label="أقسام الإعدادات">
+        <button type="button" role="tab" id="settings-tab-reading" aria-controls="settings-reading" aria-selected="true" data-settings-tab="reading">القراءة</button>
+        <button type="button" role="tab" id="settings-tab-audio" aria-controls="settings-audio" aria-selected="false" tabindex="-1" data-settings-tab="audio">الاستماع</button>
+        <button type="button" role="tab" id="settings-tab-services" aria-controls="settings-services" aria-selected="false" tabindex="-1" data-settings-tab="services">الربط</button>
+        <button type="button" role="tab" id="settings-tab-discuss" aria-controls="settings-discuss" aria-selected="false" tabindex="-1" data-settings-tab="discuss">النقاش</button>
       </div>
+      <div class="modal-sheet-body settings-body">
+        <section id="settings-reading" role="tabpanel" aria-labelledby="settings-tab-reading">
+          <div class="settings-row"><span>الإضاءة</span><div class="theme-pill-selector"><button type="button" class="theme-pill-btn" data-theme-val="light">فاتح</button><button type="button" class="theme-pill-btn" data-theme-val="sepia">ورقي</button><button type="button" class="theme-pill-btn" data-theme-val="dark">داكن</button></div></div>
+          <fieldset class="settings-colors"><legend>لون الواجهة</legend><div id="settings-colors"></div></fieldset>
+          <label class="settings-row" for="settings-font"><span>الخط</span><select id="settings-font"><option value="book">الأصلي</option><option value="amiri">أميري</option><option value="noto">نوتو نسخ</option><option value="cairo">كايرو</option><option value="tajawal">تجوال</option><option value="almarai">المراعي</option><option value="lateef">لطيف</option><option value="rounded">مستدير</option></select></label>
+          <div class="settings-font-size"><label for="font-size-range">حجم الخط <output id="font-size-val-display">٢١</output></label><input type="range" class="font-size-range-input" id="font-size-range" aria-label="حجم خط القراءة" min="14" max="28" value="21" step="1"></div>
+          <label class="settings-row" for="reader-line-spacing"><span>تباعد السطور</span><select id="reader-line-spacing"><option value="1.65">متقارب</option><option value="2.05">مريح</option><option value="2.4">واسع</option></select></label>
+          <label class="settings-row" for="reader-text-alignment"><span>المحاذاة</span><select id="reader-text-alignment"><option value="justify">ضبط السطور</option><option value="start">بداية السطر</option></select></label>
+        </section>
+        <section id="settings-audio" role="tabpanel" aria-labelledby="settings-tab-audio" hidden><p class="settings-loading">جارٍ تحميل الإعدادات…</p></section>
+        <section id="settings-services" role="tabpanel" aria-labelledby="settings-tab-services" hidden><p class="settings-loading">جارٍ تحميل الإعدادات…</p></section>
+        <section id="settings-discuss" role="tabpanel" aria-labelledby="settings-tab-discuss" hidden><p class="settings-loading">جارٍ تحميل الإعدادات…</p></section>
+      </div>
+      <footer class="settings-footer"><span id="settings-save-status" role="status">تُحفظ التغييرات تلقائيًا</span><button type="button" class="library-button primary" id="settings-done">تم</button></footer>
     </div>
   </div>
 
@@ -352,26 +321,19 @@
     </div>
     <footer class="pdf-footer"><p id="pdf-status" role="status">اختر «حفظ بصيغة PDF» في نافذة الطباعة.</p><button type="button" id="pdf-save" class="library-button primary" disabled>حفظ PDF</button></footer>
   </dialog>
-  <dialog id="chatgpt-dialog" dir="rtl" aria-labelledby="chatgpt-dialog-title" style="max-width:620px;width:calc(100% - 40px);border:1px solid #c9bfae;border-radius:18px;padding:24px;background:#faf5e9;color:#302c25">
-    <form method="dialog" style="float:left"><button class="library-button" aria-label="إغلاق المناقشة">إغلاق</button></form>
-    <h2 id="chatgpt-dialog-title">ناقش ما تقرأه</h2>
-    <p>انسخ سياقك، ثم افتح ChatGPT واستدعِ اتصال «مكتبة goog» والصق النص. سيقرأ الاتصال المقاطع من الكتاب؛ فتح ChatGPT وحده لا يرفق الكتاب تلقائيًا.</p>
-    <textarea id="chatgpt-context" readonly aria-label="سياق المناقشة" style="box-sizing:border-box;width:100%;height:210px;font:inherit;padding:12px;direction:rtl"></textarea>
-    <p id="chatgpt-context-status" role="status"></p>
-    <div style="display:flex;gap:12px;flex-wrap:wrap"><button type="button" id="chatgpt-copy" class="library-button">نسخ سياق المناقشة</button><a class="library-button" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">فتح ChatGPT</a><a class="library-button" href="chatgpt-setup.html" target="_blank" rel="noopener noreferrer">إعداد الاتصال</a></div>
-  </dialog>
-  <script src="book-library.js?v=20261203-1"></script>
+  <script src="book-library.js?v=20261206-unified"></script>
   <script src="vendor/floating-ui-core.js"></script>
   <script src="vendor/floating-ui-dom.js"></script>
   <script src="reader-design.js?v=20261126-10"></script>
-  <script src="libby-reader.js?v=20261203-1"></script>
+  <script src="libby-reader.js?v=20261206-unified"></script>
   <script src="book-pdf.js"></script>
   <script src="firebase-config.js"></script>
   <script src="reader-sync.js"></script>
-  <script src="reader-chatgpt.js"></script>
+  <script src="reader-links.js"></script>
   <script src="reader-voice-core.js?v=20261129-7"></script>
-  <script src="reader-voice.js?v=20261129-7"></script>
-  <script src="audio-edition.js?v=20261203-1"></script>
-  <script src="library-redesign.js?v=20261203-1"></script>
+  <script src="reader-voice.js?v=20261206-settings"></script>
+  <script src="audio-edition.js?v=20261206-settings"></script>
+  <script src="unified-settings.js?v=20261206-1"></script>
+  <script src="library-redesign.js?v=20261206-no-chat"></script>
 </body>
 </html>

@@ -49,14 +49,14 @@
 لإضافة مفاتيحك كـ **Secrets** مشفرة على Cloudflare (تُنفّذ مرة واحدة فقط):
 
 ```sh
-./chatgpt-bridge/node_modules/.bin/wrangler secret put GOOGLE_TTS_API_KEY --config voice-bridge/wrangler.jsonc
-./chatgpt-bridge/node_modules/.bin/wrangler secret put GEMINI_API_KEY --config voice-bridge/wrangler.jsonc
+npx wrangler secret put GOOGLE_TTS_API_KEY --config voice-bridge/wrangler.jsonc
+npx wrangler secret put GEMINI_API_KEY --config voice-bridge/wrangler.jsonc
 ```
 
 ولإعادة النشر بعد أي تعديل على `voice-bridge/worker.mjs`:
 
 ```sh
-./chatgpt-bridge/node_modules/.bin/wrangler deploy --config voice-bridge/wrangler.jsonc
+npx wrangler deploy --config voice-bridge/wrangler.jsonc
 ```
 
 ---

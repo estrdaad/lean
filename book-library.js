@@ -298,7 +298,7 @@
     window.dispatchEvent(new Event('library-closed'));
   }
   async function openLibrary() {
-    if (window.AudioEdition && document.body.dataset.edition === 'audio') window.AudioEdition.close();
+    if (window.AudioEdition?.isOpen) window.AudioEdition.close();
     lastLibraryTrigger = document.activeElement;
     view.hidden = false;
     document.querySelectorAll('#view-cover,#view-reader').forEach(el => { el.inert = true; });
