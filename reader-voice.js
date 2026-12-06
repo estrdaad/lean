@@ -1433,13 +1433,20 @@
     busy: false
   };
 
-  async function askGemini(questionText) {
+  async function askGemini(questionText, options = {}) {
     const q = String(questionText || '').trim();
+    const forceSpeak = Boolean(options.forceSpeak);
     if (!q || discussion.busy) return;
-    if (settings.speakDiscussionReplies) primeAudioForMobile();
+    if (settings.speakDiscussionReplies || forceSpeak) primeAudioForMobile();
 
     const book = window.BookLibrary.activeBook;
-    const excerpt = getCurrentExcerptForDiscussion();
+    let excerpt = getCurrentExcerptForDiscussion();
+    if (Number.isInteger(options.blockIndex) && options.blockIndex >= 0) {
+      const allBlocks = [...article.querySelectorAll('p,h1,h2,h3,h4,li')];
+      const slice = allBlocks.slice(Math.max(0, options.blockIndex - 2), Math.min(allBlocks.length, options.blockIndex + 5))
+        .map(el => el.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n\n');
+      if (slice) excerpt = slice;
+    }
     const cacheKey = Core.hashKey(`${book.id}|${settings.geminiModel}|${settings.conciseDiscussion ? 'c' : 'e'}|${excerpt.slice(0, 300)}|${q}`);
 
     appendChatMessage('user', q);
@@ -1449,7 +1456,7 @@
       renderQuotaUI();
       const cachedReply = discussion.cache.get(cacheKey);
       appendChatMessage('model', cachedReply, true);
-      if (settings.speakDiscussionReplies) speakReplyText(cachedReply);
+      if (settings.speakDiscussionReplies || forceSpeak) speakReplyText(cachedReply);
       return;
     }
 
@@ -1482,6 +1489,7 @@
     });
 
     discussion.busy = true;
+    if (forceSpeak) { replyLoading = true; notifyVoiceState(); }
     updateDiscussUI();
     const pendingEl = appendChatMessage('model', 'يفكّر Gemini...');
 
@@ -1527,11 +1535,13 @@
       pendingEl.remove();
       appendChatMessage('model', reply, false);
 
-      if (settings.speakDiscussionReplies) {
+      if (settings.speakDiscussionReplies || forceSpeak) {
         speakReplyText(reply);
       }
     } catch (err) {
       pendingEl.textContent = err.message;
+      replyLoading = false;
+      notifyVoiceState();
     } finally {
       discussion.busy = false;
       updateDiscussUI();
@@ -1570,6 +1580,23 @@
   }
 
   let replyPlaybackActive = false;
+  let replyLoading = false;
+  let discussionSessionActive = false;
+  let lastReplyText = '';
+  function notifyVoiceState() { window.dispatchEvent(new Event('reader-voice-state-changed')); }
+
+  function exitDiscussionMode() {
+    discussionSessionActive = false;
+    replyLoading = false;
+    replyPlaybackActive = false;
+    stopAudioHardware();
+    playback.isPlaying = false;
+    playback.isPaused = false;
+    playback.chapterId = null;
+    updateDiscussAudioBtn();
+    updateReadUI();
+    notifyVoiceState();
+  }
 
   async function speakReplyText(text) {
     stopAudioHardware();
@@ -1578,12 +1605,18 @@
     updateReadUI();
 
     const cleanFull = Core.cleanReplyForSpeech(text);
-    if (!cleanFull) return;
-    const { chunks } = Core.chunkParagraphs([{ blockIndex: 0, text: cleanFull }]);
-    if (!chunks.length) return;
+    if (!cleanFull) { replyLoading = false; notifyVoiceState(); return; }
+    lastReplyText = text;
+    const singleClipCap = settings.engine === 'chirp3' ? 1400 : Core.LIMITS.GEMINI_TTS_MAX_CHARS;
+    const { chunks } = cleanFull.length <= singleClipCap
+      ? { chunks: [{ blockIndex: 0, text: cleanFull }] }
+      : Core.chunkParagraphs([{ blockIndex: 0, text: cleanFull }], { targetChars: singleClipCap, maxChars: singleClipCap });
+    if (!chunks.length) { replyLoading = false; notifyVoiceState(); return; }
 
     replyPlaybackActive = true;
+    replyLoading = true;
     updateDiscussAudioBtn();
+    notifyVoiceState();
 
     let nextPrefetch = null;
     try {
@@ -1601,20 +1634,25 @@
           nextPrefetch = synthesizeSelectedEngine(chunks[i + 1].text, prefetchAbort.signal).catch(() => null);
         }
 
+        if (replyLoading) { replyLoading = false; notifyVoiceState(); }
         await playBlobReliably(res.blob);
       }
     } catch (err) {
       if (err?.name !== 'AbortError') setReadStatus(err.message || 'تعذّر تشغيل صوت الرد.');
     } finally {
+      replyLoading = false;
       replyPlaybackActive = false;
       updateDiscussAudioBtn();
+      notifyVoiceState();
     }
   }
 
   function stopReplyAudio() {
+    replyLoading = false;
     replyPlaybackActive = false;
     stopAudioHardware();
     updateDiscussAudioBtn();
+    notifyVoiceState();
   }
 
   // --- Build Floating Dual-Mode Dock UI ---
@@ -2116,6 +2154,23 @@
     if (role === 'model' && !text.startsWith('يفكّر')) {
       const actions = document.createElement('div');
       actions.className = 'vai-msg-actions';
+      const quickGroup = document.createElement('div');
+      quickGroup.className = 'vai-msg-quick';
+      const quickItems = [
+        ['تلخيص', 'لخّص هذه الصفحة في 3 نقاط سريعة.'],
+        ['الفكرة', 'ما الفكرة الأساسية التي يريد المؤلف إيصالها هنا؟'],
+        ['سؤال', 'اطرح عليّ سؤالًا واحدًا لاختبار فهمي لهذا المقطع.'],
+        ['مثال', 'أعطني مثالًا عمليًا يوضح ما ورد في هذه الصفحة.']
+      ];
+      for (const [label, prompt] of quickItems) {
+        const qBtn = document.createElement('button');
+        qBtn.type = 'button';
+        qBtn.className = 'vai-msg-text-btn';
+        qBtn.textContent = label;
+        qBtn.addEventListener('click', () => askGemini(prompt, { forceSpeak: discussionSessionActive }));
+        quickGroup.appendChild(qBtn);
+      }
+      actions.appendChild(quickGroup);
       const listenBtn = document.createElement('button');
       listenBtn.type = 'button';
       listenBtn.className = 'vai-secondary-btn';
@@ -2316,7 +2371,15 @@
       return chapter ? chapter.parts.map((part, index) => ({ index, number: index + 1, text: part.text, preview: part.text.replace(/\s+/g, ' ').trim().slice(0, 110), blockIndexes: [...part.blockIndexes], cached: isPartCachedLocally(part) })) : [];
     },
     get chapters() { return buildActiveBookChapters().chapters.map(ch => ({ id: ch.id, title: ch.title, parts: ch.parts.length, cached: ch.parts.filter(isPartCachedLocally).length })); },
-    get snapshot() { return { blockIndexes: [...(playback.chunks[playback.chunkIndex]?.blockIndexes || [])], startBlock: playback.chunkIndex === playback.startBlockPart ? playback.startBlock : null, chapterId: playback.chapterId, part: playback.chunkIndex, playing: playback.isPlaying, paused: playback.isPaused, text: playback.chunks[playback.chunkIndex]?.text || '', phase: playbackPhase, source: audioDelivery, storageAvailable: audioStorageAvailable, time: activeAudio?.currentTime || pendingPlaybackOffset || 0, duration: Number.isFinite(activeAudio?.duration) ? activeAudio.duration : 0, status: elReadStatus.textContent }; },
+    get snapshot() { return { blockIndexes: [...(playback.chunks[playback.chunkIndex]?.blockIndexes || [])], startBlock: playback.chunkIndex === playback.startBlockPart ? playback.startBlock : null, chapterId: playback.chapterId, part: playback.chunkIndex, playing: playback.isPlaying, paused: playback.isPaused, replyLoading, replyPlaying: replyPlaybackActive && !replyLoading, inDiscussion: discussionSessionActive, text: playback.chunks[playback.chunkIndex]?.text || '', phase: playbackPhase, source: audioDelivery, storageAvailable: audioStorageAvailable, time: activeAudio?.currentTime || pendingPlaybackOffset || 0, duration: Number.isFinite(activeAudio?.duration) ? activeAudio.duration : 0, status: elReadStatus.textContent }; },
+    discussAndSpeak(questionText, options = {}) {
+      discussionSessionActive = true;
+      notifyVoiceState();
+      return askGemini(questionText, { ...options, forceSpeak: true });
+    },
+    replayLastReply() { if (lastReplyText) return speakReplyText(lastReplyText); },
+    exitDiscussionMode,
+    stopReplyAudio,
     pause: pauseReading,
     get playbackRate() { return sharedAudio.playbackRate; },
     seekWhenReady(time) { pendingPlaybackOffset = Math.max(0, Number(time) || 0); },

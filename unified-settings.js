@@ -4,19 +4,29 @@
   const $ = id => document.getElementById(id);
   const modal = $('modal-appearance');
   const palette = {
-    forest: {name:'غابة',solid:'#2B503C',soft:'#E6EBDD',cover:'#43634B',night:'#B7D4A9'},
-    sage: {name:'مريمية',solid:'#4D6254',soft:'#E6EBE3',cover:'#667C68',night:'#B7C9B3'},
-    slate: {name:'أزرق رمادي',solid:'#536574',soft:'#E5E9ED',cover:'#71818D',night:'#B9CADA'},
-    clay: {name:'طين',solid:'#795E51',soft:'#EEE5DE',cover:'#927667',night:'#D8BBAA'},
-    mauve: {name:'خزامى',solid:'#6E6075',soft:'#EBE5EE',cover:'#88778E',night:'#CCBED5'},
-    sand: {name:'رمل',solid:'#71684F',soft:'#EEEADF',cover:'#8B8065',night:'#D2C8AD'}
+    forest: {name:'غابة',solid:'#2B503C',soft:'#E6EBDD',cover:'#43634B',night:'#B7D4A9',darkApp:'#080E0B',darkPaper:'#0F1914',darkBorder:'#1E3026',darkSoft:'#17261E',darkMuted:'#9BB0A3'},
+    sage:   {name:'مريمية',solid:'#4D6254',soft:'#E6EBE3',cover:'#667C68',night:'#B7C9B3',darkApp:'#090D0A',darkPaper:'#111713',darkBorder:'#212C24',darkSoft:'#19231C',darkMuted:'#A2B0A6'},
+    slate:  {name:'أزرق رمادي',solid:'#536574',soft:'#E5E9ED',cover:'#71818D',night:'#B9CADA',darkApp:'#080B0E',darkPaper:'#0F1419',darkBorder:'#1F2A33',darkSoft:'#172028',darkMuted:'#9EB0BE'},
+    clay:   {name:'طين',solid:'#795E51',soft:'#EEE5DE',cover:'#927667',night:'#D8BBAA',darkApp:'#0E0A08',darkPaper:'#17120F',darkBorder:'#2C221D',darkSoft:'#231B17',darkMuted:'#BAA89F'},
+    mauve:  {name:'خزامى',solid:'#6E6075',soft:'#EBE5EE',cover:'#88778E',night:'#CCBED5',darkApp:'#0C090E',darkPaper:'#151118',darkBorder:'#29212F',darkSoft:'#201925',darkMuted:'#B4A8BC'},
+    sand:   {name:'رمل',solid:'#71684F',soft:'#EEEADF',cover:'#8B8065',night:'#D2C8AD',darkApp:'#0D0C08',darkPaper:'#16140F',darkBorder:'#2B271D',darkSoft:'#221F17',darkMuted:'#B8B19E'}
   };
   let accent = 'forest', lastTrigger;
   try { const saved=localStorage.getItem('reader-accent-v1'); if (palette[saved]) accent=saved; } catch {}
+  const darkSurfaceKeys = ['--bg-app','--bg-canvas','--bg-paper','--bg-card','--bg-hud','--border-subtle','--border-strong','--track-bg','--text-main','--text-secondary','--text-muted'];
   function applyAccent() {
     const p=palette[accent], dark=document.body.dataset.theme==='dark';
     const values={ '--brand-solid':p.solid,'--brand-soft':p.soft,'--brand-cover':p.cover,'--brand-night':p.night,
-      '--libby-teal':dark?p.night:p.solid,'--libby-teal-hover':p.solid,'--libby-teal-light':dark?({forest:'#304B38',sage:'#344139',slate:'#34404A',clay:'#453B35',mauve:'#403847',sand:'#423E32'})[accent]:p.soft,'--accent':dark?p.night:p.solid };
+      '--libby-teal':dark?p.night:p.solid,'--libby-teal-hover':p.solid,'--libby-teal-light':dark?p.darkSoft:p.soft,'--accent':dark?p.night:p.solid };
+    if (dark) {
+      Object.assign(values, {
+        '--bg-app':p.darkApp,'--bg-canvas':p.darkApp,'--bg-paper':p.darkPaper,'--bg-card':p.darkPaper,
+        '--bg-hud':p.darkApp+'f5','--border-subtle':p.darkBorder,'--border-strong':p.darkBorder,'--track-bg':p.darkBorder,
+        '--text-main':'#f0f1ee','--text-secondary':p.darkMuted,'--text-muted':p.darkMuted
+      });
+    } else {
+      for (const key of darkSurfaceKeys) document.body.style.removeProperty(key);
+    }
     for (const [key,value] of Object.entries(values)) document.body.style.setProperty(key,value);
     document.body.dataset.accent=accent;
   }
@@ -65,6 +75,8 @@
     close();$('voice-ai-dock').hidden=true;window.ReaderVoice?.pause();
     const state=window.LibbyApp.state;
     $('reader-chat-context').textContent=state.currentChapterTitle||window.BookLibrary.activeBook.title;
+    const exitBar=$('reader-chat-discussion-bar');
+    if(exitBar)exitBar.hidden=!window.ReaderVoice?.snapshot?.inDiscussion;
     if(!dialog.open)dialog.showModal();
     $('reader-chat-close').focus({preventScroll:true});
   }
@@ -119,33 +131,38 @@
     field('vai-set-auto-reflection',afterChapter,'تعليق تلقائي');field('vai-set-reflection-mode',afterChapter,'نوع التعليق');field('vai-set-auto-next-ch',afterChapter,'متابعة الفصل التالي');discuss.append(afterChapter);
     const chatButton=$('btn-gemini-discuss');chatButton.className='library-button primary';chatButton.textContent='محادثة';discuss.prepend(chatButton);
     const chatDialog=document.createElement('dialog');chatDialog.id='reader-chat-dialog';chatDialog.setAttribute('aria-labelledby','reader-chat-title');
-    chatDialog.innerHTML='<header class="reader-chat-header"><div><h2 id="reader-chat-title">محادثة</h2><p id="reader-chat-context"></p></div><div><button type="button" id="reader-chat-settings" aria-label="إعدادات المحادثة">'+(window.ReaderIcons?.settings||'الإعدادات')+'</button><button type="button" id="reader-chat-close" aria-label="إغلاق المحادثة">'+(window.ReaderIcons?.x||'إغلاق')+'</button></div></header>';
+    chatDialog.innerHTML='<header class="reader-chat-header"><div><h2 id="reader-chat-title">محادثة</h2><p id="reader-chat-context"></p></div><div><button type="button" id="reader-chat-settings" aria-label="إعدادات المحادثة">'+(window.ReaderIcons?.settings||'الإعدادات')+'</button><button type="button" id="reader-chat-close" aria-label="إغلاق المحادثة">'+(window.ReaderIcons?.x||'إغلاق')+'</button></div></header><div class="reader-chat-discussion-bar" id="reader-chat-discussion-bar" hidden><button type="button" class="library-button primary" id="reader-chat-exit-discussion">الخروج من إطار النقاش</button></div>';
     const chatPanel=document.querySelector('[data-vai-panel="discuss"]');chatPanel.hidden=false;chatDialog.append(chatPanel);document.body.append(chatDialog);
+    $('reader-chat-exit-discussion').onclick=()=>{window.ReaderVoice?.exitDiscussionMode?.();chatDialog.close();};
     const chatUsage=details('استخدام النقاش');
     for(const id of ['vai-discuss-quota-text','vai-discuss-bypass-btn'])if($(id))chatUsage.append($(id));discuss.append(chatUsage);
     const stopReply=$('vai-stop-reply-audio');if(stopReply)chatDialog.querySelector('.reader-chat-header>div:last-child').prepend(stopReply);
     const switchRead=$('vai-switch-to-read');switchRead.hidden=true;discuss.append(switchRead);
     switchRead.addEventListener('click',event=>{event.stopImmediatePropagation();chatDialog.close();close();},true);
     chatPanel.querySelector('.vai-controls-row')?.remove();
-    const labels=['تلخيص','الفكرة','سؤال','مثال'];chatPanel.querySelectorAll('.vai-chip').forEach((button,index)=>{button.textContent=labels[index];});
+    chatPanel.querySelector('.vai-quick-prompts')?.remove();
     $('vai-chat-input').placeholder='اسأل عن المقطع…';$('vai-chat-input').setAttribute('aria-label','رسالتك');
     $('reader-chat-close').onclick=()=>chatDialog.close();$('reader-chat-settings').onclick=()=>open('discuss');
-    chatDialog.addEventListener('close',()=>{if(!modal.classList.contains('is-open'))$('btn-hud-appearance').focus({preventScroll:true});});
+    chatDialog.addEventListener('close',()=>{if(!modal.classList.contains('is-open'))document.querySelector('#audio-edition [data-action="reader-settings"]')?.focus({preventScroll:true});});
     // Relocate the original controls, keeping their listeners and features.
-    const tools=details('أدوات الكتاب');tools.className='settings-book-tools';
+    const tools=document.createElement('div');tools.className='settings-book-tools';
     const actions=document.createElement('div');actions.className='settings-action-grid';tools.append(actions);$('settings-reading').prepend(tools);
-    for(const id of ['btn-hud-toc','btn-hud-search','btn-hud-bookmark','reader-back-btn'])if($(id))actions.append($(id));
+    for(const id of ['btn-hud-toc','btn-hud-search','btn-hud-bookmark'])if($(id))actions.append($(id));
+    if($('reader-back-btn'))$('reader-back-btn').hidden=true;
     const marks=document.createElement('button');marks.type='button';marks.className='library-button';marks.textContent='علاماتي';marks.onclick=()=>window.LibbyApp.openBookmarks();actions.append(marks);
-    for(const child of [...$('reader-tools-panel').children])actions.append(child);
-    $('btn-gemini-discuss').textContent='محادثة';$('btn-voice-read').textContent='استماع';
+    const pdfBtn=document.createElement('button');pdfBtn.type='button';pdfBtn.id='settings-export-pdf';pdfBtn.className='library-button';pdfBtn.textContent='تصدير PDF';
+    pdfBtn.onclick=()=>window.BookPDF.open(window.BookLibrary.activeBook).catch(()=>{const t=$('libby-toast');if(t){t.textContent='تعذر تجهيز معاينة PDF. حاول مجددًا.';t.classList.add('show');}});
+    actions.append(pdfBtn);
+    for(const child of [...$('reader-tools-panel').children])if(child.id!=='btn-voice-read')actions.append(child);
+    $('btn-gemini-discuss').textContent='محادثة';
     $('saved-page-actions').classList.add('settings-saved-page');
     tools.addEventListener('click',event=>{if(event.target.closest('button'))close();},true);
     $('reader-tools-toggle').hidden=true;
     const audioActions=document.createElement('div');audioActions.className='settings-action-grid';
     const audioHeader=document.querySelector('#audio-edition .ae-header');
     for(const button of [...audioHeader.querySelectorAll('button')]){
-      if(button.dataset.action==='usage')continue;
-      button.className='library-button';button.textContent=button.dataset.action==='parts'?'الفصول والعلامات':'إغلاق المشغّل';audioActions.append(button);
+      if(button.dataset.action==='usage'||button.dataset.action==='close')continue;
+      button.className='library-button';button.textContent='الفصول والعلامات';audioActions.append(button);
     }
     audioHeader.hidden=true;audio.prepend(audioActions);
     const saver=$('vai-save-settings');saver.hidden=true;services.append(saver);
@@ -158,8 +175,8 @@
     const label=$('btn-hud-appearance').querySelector('.hud-control-label');if(label)label.textContent='الإعدادات';
     $('btn-hud-appearance').innerHTML=window.ReaderIcons?.settings||'الإعدادات';
     $('btn-hud-appearance').setAttribute('aria-label','الإعدادات');$('btn-hud-appearance').title='الإعدادات';
-    const entry=document.createElement('button');entry.type='button';entry.className='library-button';entry.textContent='الإعدادات';entry.onclick=()=>open();
-    document.querySelector('.library-menu>div').prepend(entry);
+    const libMenu=document.querySelector('.library-menu>div');
+    if(libMenu){const entry=document.createElement('button');entry.type='button';entry.className='library-button';entry.textContent='الإعدادات';entry.onclick=()=>open();libMenu.prepend(entry);}
     sync();
   }
   initialize().catch(error=>{console.error('Settings initialization failed:',error);$('settings-save-status').textContent='تعذر تحميل بعض الإعدادات. أعد فتح الصفحة.';});

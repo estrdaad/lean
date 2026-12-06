@@ -35,10 +35,7 @@ async (hostPage) => {
       await page.locator('#library-search').fill('نتيجة غير موجودة');
       check(await page.locator('#library-empty').isVisible(), 'No-results recovery missing');
       await page.locator('#library-clear-search').click();
-      await page.locator('[data-library-edition="audio"]').click();
-      check(await page.locator('.library-card:visible').count() === 5, 'Audio filter duplicates or hides books');
-      check(await page.locator('[data-card-read]:visible').count() === 0, 'Audio filter shows reading actions');
-      await page.locator('[data-library-edition="all"]').click();
+      check(await page.locator('.library-card-actions').count() === 0, 'Book cards should not show separate buttons');
       await page.locator('.library-card-open').first().click();
       check(await page.locator('#view-cover').isVisible(), 'Book detail did not open');
       await page.locator('#btn-start-reading').click();
@@ -51,13 +48,13 @@ async (hostPage) => {
       });
       check(geometry.page>1, 'Page navigation failed');
       check(geometry.left>=geometry.stageLeft && geometry.right<=geometry.stageRight, 'Reading column is clipped');
-      await page.locator('#btn-hud-appearance').click();
+      await page.locator('#audio-edition [data-action="reader-settings"]').click();
+      await page.locator('.settings-display-group>summary').click();
       await page.locator('[data-theme-val="dark"]').click();
       check(await page.evaluate(()=>document.body.dataset.theme)==='dark', 'Dark theme failed');
       await page.locator('[data-theme-val="sepia"]').click();
       await page.locator('#modal-appearance .btn-close-modal').click();
       await page.evaluate(()=>ReaderSettings.open('reading'));
-      await page.locator('.settings-book-tools>summary').click();
       await page.locator('#btn-hud-bookmark').click();
       const saved = await page.evaluate(()=>JSON.stringify(LibbyApp.state.readingLocation));
       await page.evaluate(()=>AudioEdition.open());
@@ -73,8 +70,8 @@ async (hostPage) => {
       check(await page.locator('#modal-bookmarks.is-open').isVisible(), 'Saved pages did not open');
       check(await page.locator('#modal-bookmarks .saved-reading-mark').count()===1, 'Saved page missing');
       await page.locator('#modal-bookmarks .btn-close-modal').click();
-      await page.evaluate(()=>LibbyApp.openCover());
-      await page.locator('#detail-pdf').click();
+      await page.evaluate(()=>ReaderSettings.open('reading'));
+      await page.locator('#settings-export-pdf').click();
       await page.waitForFunction(()=>!document.getElementById('pdf-save').disabled);
       check(await page.locator('#pdf-dialog').isVisible(), 'PDF preview did not open');
       await page.locator('#pdf-dialog [aria-label="إغلاق إعداد PDF"]').click();

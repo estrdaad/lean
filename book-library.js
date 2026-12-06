@@ -201,7 +201,8 @@
     cover.alt = `غلاف ${book.title}`;
     document.querySelector('.cover-book-title').textContent = book.title;
     document.querySelector('.cover-book-author').textContent = book.author;
-    document.querySelector('.cover-book-badge').textContent = book.description || (book.sourcePages ? `${book.sourcePages} صفحة في المصدر` : 'من مكتبتك');
+    const catalogDesc = hostedBooks.find(item => item.id === book.id)?.description;
+    document.querySelector('.cover-book-badge').textContent = catalogDesc || book.description || (book.sourcePages ? `${book.sourcePages} صفحة في المصدر` : 'من مكتبتك');
     document.querySelector('.hud-book-name').textContent = book.title;
     document.title = `${book.title} — المكتبة`;
   }
@@ -240,12 +241,57 @@
     url.hash = '';
     location.assign(url.href);
   }
+  function resolveCoverSrc(book) {
+    if (!book) return '';
+    const catalogEntry = hostedBooks.find(item => item.id === book.id);
+    if (catalogEntry?.cover) return catalogEntry.cover;
+    if (book.cover && book.assets?.[book.cover]) return book.assets[book.cover];
+    if (typeof book.cover === 'string' && book.cover) return book.cover;
+    return '';
+  }
   function editorialCover(book) {
     const cover = document.createElement('div'); cover.className = 'editorial-cover'; cover.setAttribute('aria-hidden', 'true');
+    const src = resolveCoverSrc(book);
+    if (src) {
+      cover.classList.add('has-cover-image');
+      const img = document.createElement('img'); img.className = 'book-cover-img'; img.src = src; img.alt = ''; img.loading = 'lazy';
+      cover.append(img);
+      return cover;
+    }
     const eyebrow = document.createElement('span'); eyebrow.textContent = 'مكتبة / مختارات';
     const title = document.createElement('strong'); title.textContent = book.title;
     const author = document.createElement('span'); author.textContent = book.author.replace(/\s*\([^)]*\)/g, '');
     cover.append(eyebrow, title, author); return cover;
+  }
+  function formatPositionLabel(pos) {
+    if (!pos || typeof pos !== 'object') return '';
+    const chapter = (pos.chapter || '').trim();
+    const sub = (pos.subheading || '').trim();
+    if (chapter && sub && sub !== chapter) return `${chapter} — ${sub}`;
+    return chapter || sub;
+  }
+  function resolvePositionFromBook(loadedBook, blockIndex) {
+    if (!loadedBook?.contentHtml || !Number.isInteger(blockIndex) || blockIndex < 0) return null;
+    const doc = new DOMParser().parseFromString(loadedBook.contentHtml, 'text/html');
+    const list = [...doc.body.querySelectorAll('p,h1,h2,h3,h4,li,figure,table')];
+    if (!list.length) return null;
+    const tocMap = new Map((loadedBook.toc || []).map(item => [item.id, item.title]));
+    let chapter = '', subheading = '';
+    for (let i = Math.min(blockIndex, list.length - 1); i >= 0; i--) {
+      const el = list[i];
+      if (!subheading && el.matches('h3,h4') && !tocMap.has(el.id)) {
+        const text = el.textContent.replace(/\s+/g, ' ').trim();
+        if (text) subheading = text;
+      }
+      if (el.id && tocMap.has(el.id)) { chapter = tocMap.get(el.id); break; }
+      if (!chapter && el.matches('h2,h1')) {
+        const text = el.textContent.replace(/\s+/g, ' ').trim();
+        if (text) { chapter = text; break; }
+      }
+    }
+    if (!chapter && loadedBook.toc?.length) chapter = loadedBook.toc[0].title;
+    if (subheading === chapter) subheading = '';
+    return chapter || subheading ? { chapter, subheading } : null;
   }
   let editionFilter = 'all', searchQuery = '';
   const normalizeSearch = value => value.normalize('NFKD').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').toLocaleLowerCase('ar');
@@ -256,18 +302,30 @@
       const card = document.createElement('article'); card.className = 'library-card'; card.dataset.book = book.id;
       card.dataset.search = normalizeSearch(book.title + ' ' + book.author);
       const title = document.createElement('h2');
-      const open = button(book.title, () => openBook(book, editionFilter === 'audio' ? 'audio' : 'text'));
+      const open = button(book.title, () => openBook(book, 'text'));
       open.className = 'library-card-open'; open.setAttribute('aria-label', 'فتح ' + book.title); title.append(open);
       const author = document.createElement('p'); author.className = 'library-author'; author.textContent = book.author.replace(/\s*\([^)]*\)/g, '');
       const progress = document.createElement('p'); progress.className = 'library-progress';
       const page = Number(setting(bookKey(book.id, 'page'))) || 1;
-      progress.textContent = page > 1 ? `آخر موضع: الصفحة ${page.toLocaleString('ar-SA')}` : 'ابدأ فكرة جديدة';
-      const badge = document.createElement('span'); badge.className = 'library-edition'; badge.textContent = 'إلكتروني · صوتي';
-      const actions = document.createElement('div'); actions.className = 'library-card-actions';
-      const read = button('قراءة', () => openBook(book, 'text')); read.dataset.cardRead = '';
-      const audio = button('استماع', () => openBook(book, 'audio')); audio.dataset.cardAudio = '';
-      actions.append(read, audio);
-      card.append(editorialCover(book), title, author, badge, progress, actions); grid.append(card);
+      let savedPos = null;
+      try { savedPos = JSON.parse(setting(bookKey(book.id, 'position-label')) || 'null'); } catch (_) {}
+      let savedLoc = null;
+      try { savedLoc = JSON.parse(setting(bookKey(book.id, 'location')) || 'null'); } catch (_) {}
+      const posText = formatPositionLabel(savedPos);
+      if (posText) {
+        progress.textContent = posText;
+      } else if (savedLoc && Number.isInteger(savedLoc.block) && (savedLoc.block > 0 || page > 1)) {
+        progress.textContent = '';
+        loadBook(book, { allowBackgroundRefresh: false }).then(loaded => {
+          const resolved = resolvePositionFromBook(loaded, savedLoc.block);
+          const label = formatPositionLabel(resolved);
+          if (label) {
+            try { storeSetting(bookKey(book.id, 'position-label'), JSON.stringify(resolved)); } catch (_) {}
+            if (progress.isConnected) progress.textContent = label;
+          }
+        }).catch(() => {});
+      }
+      card.append(editorialCover(book), title, author, progress); grid.append(card);
     }
     applyEditionFilter();
     window.dispatchEvent(new CustomEvent('library-rendered', { detail: { count: books.length } }));
@@ -277,19 +335,17 @@
     let count = 0;
     grid.querySelectorAll('.library-card').forEach(card => {
       card.hidden = !card.dataset.search.includes(query);
-      card.dataset.edition = editionFilter;
-      card.querySelector('[data-card-read]').hidden = editionFilter === 'audio';
-      card.querySelector('[data-card-audio]').hidden = editionFilter === 'text';
       if (!card.hidden) count++;
     });
     document.querySelectorAll('[data-library-edition]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.libraryEdition === editionFilter)));
     document.getElementById('library-count').textContent = `· ${count.toLocaleString('ar-SA')} عناوين`;
-    document.getElementById('library-empty').hidden = count !== 0;
+    const emptyEl = document.getElementById('library-empty');
+    if (emptyEl) emptyEl.hidden = count !== 0;
   }
   document.querySelectorAll('[data-library-edition]').forEach(btn => btn.addEventListener('click', () => { editionFilter = btn.dataset.libraryEdition; applyEditionFilter(); }));
-  document.getElementById('library-search').addEventListener('input', event => { searchQuery = event.target.value; applyEditionFilter(); });
-  document.getElementById('library-clear-search').addEventListener('click', () => {
-    searchQuery = ''; document.getElementById('library-search').value = ''; applyEditionFilter(); document.getElementById('library-search').focus();
+  document.getElementById('library-search')?.addEventListener('input', event => { searchQuery = event.target.value; applyEditionFilter(); });
+  document.getElementById('library-clear-search')?.addEventListener('click', () => {
+    searchQuery = ''; const searchInput = document.getElementById('library-search'); if (searchInput) { searchInput.value = ''; searchInput.focus(); } applyEditionFilter();
   });
   function closeLibrary() {
     view.hidden = true;
@@ -307,7 +363,7 @@
     document.getElementById('reader-tools-toggle').setAttribute('aria-expanded', 'false');
     try { await renderLibrary(); } catch (_) { report('تعذر قراءة المكتبة. حاول إعادة فتح الصفحة.', true); }
     window.dispatchEvent(new Event('library-opened'));
-    document.getElementById('library-search').focus({ preventScroll: true });
+    view.querySelector('#resume-reading, .library-card-open')?.focus({ preventScroll: true });
   }
   async function importFiles(files) {
     if (busy || !files.length) return;
@@ -326,13 +382,13 @@
       await renderLibrary();
     } catch (error) {
       report(error.name === 'QuotaExceededError' ? 'مساحة التخزين غير كافية. صدّر مكتبتك للاحتفاظ بنسخة منها.' : 'تعذر الاستيراد: ' + error.message, true);
-    } finally { busy = false; document.getElementById('library-files').value = ''; }
+    } finally { busy = false; const filesInput = document.getElementById('library-files'); if (filesInput) filesInput.value = ''; }
   }
   async function initialize() {
     const requestedBook = new URLSearchParams(location.search).get('book');
     const desiredId = requestedBook || setting('reader-active-book') || DEFAULT_ID;
 
-    try { database = await openDatabase(); } catch (_) { report('تخزين الكتب غير متاح في هذا المتصفح. يمكنك قراءة الكتاب المرفق وتصديره.', true); document.getElementById('library-import').disabled = true; }
+    try { database = await openDatabase(); } catch (_) { report('تخزين الكتب غير متاح في هذا المتصفح. يمكنك قراءة الكتاب المرفق وتصديره.', true); const imp = document.getElementById('library-import'); if (imp) imp.disabled = true; }
 
     // Fast path: if the desired book is already cached locally in IndexedDB, open it immediately!
     const localBooks = database ? await readBooks().catch(() => []) : [];
@@ -340,17 +396,30 @@
     const cachedHosted = !localMatch ? await readCachedHosted(desiredId) : null;
 
     if (location.protocol !== 'file:') {
-      const catalogPromise = fetch('books/catalog.json')
+      const catalogPromise = fetch('books/catalog.json?v=20261206-2', { cache: 'no-cache' })
         .then(r => (r.ok ? r.json() : []))
         .then(catalog => {
           hostedBooks = catalog.filter(book => safeId(book.id) && typeof book.title === 'string' && typeof book.author === 'string' && /^books\/[a-zA-Z0-9_-]+\.json$/.test(book.path))
-            .map(book => ({ ...book, hostedPath: book.path, assets: {}, cover: '' }));
+            .map(book => ({
+              ...book,
+              hostedPath: book.path,
+              assets: {},
+              cover: typeof book.cover === 'string' && /^book-figures\/covers\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(book.cover) ? book.cover : ''
+            }));
           if (!hostedBooks.some(b => b.id === DEFAULT_ID)) {
-            hostedBooks.unshift({ id: DEFAULT_ID, title: 'الشركة الناشئة المرنة', author: 'إريك ريس', hostedPath: 'books/lean-startup.json', assets: {}, cover: '' });
+            hostedBooks.unshift({ id: DEFAULT_ID, title: 'الشركة الناشئة المرنة', author: 'إريك ريس', hostedPath: 'books/lean-startup.json', assets: {}, cover: 'book-figures/covers/lean-startup.jpg' });
           }
+          if (activeBook) {
+            const activeEntry = hostedBooks.find(item => item.id === activeBook.id);
+            if (activeEntry?.description) {
+              const badge = document.querySelector('.cover-book-badge');
+              if (badge) badge.textContent = activeEntry.description;
+            }
+          }
+          window.dispatchEvent(new Event('library-catalog-ready'));
         })
         .catch(() => {
-          hostedBooks = [{ id: DEFAULT_ID, title: 'الشركة الناشئة المرنة', author: 'إريك ريس', hostedPath: 'books/lean-startup.json', assets: {}, cover: '' }];
+          hostedBooks = [{ id: DEFAULT_ID, title: 'الشركة الناشئة المرنة', author: 'إريك ريس', hostedPath: 'books/lean-startup.json', assets: {}, cover: 'book-figures/covers/lean-startup.jpg' }];
         });
       catalogPromise.then(() => { if (!view.hidden) renderLibrary().catch(() => {}); });
 
@@ -383,10 +452,11 @@
     if (!defaultBook && activeBook && activeBook.id === DEFAULT_ID) defaultBook = activeBook;
     hydrateBook(activeBook); migrateOldProgress();
     document.querySelectorAll('[data-open-library]').forEach(element => element.addEventListener('click', openLibrary));
-    document.getElementById('library-close').onclick = closeLibrary;
-    document.getElementById('library-import').onclick = () => document.getElementById('library-files').click();
-    document.getElementById('library-files').onchange = event => importFiles([...event.target.files]);
-    document.getElementById('library-export').onclick = async () => {
+    const closeBtn = document.getElementById('library-close'); if (closeBtn) closeBtn.onclick = closeLibrary;
+    const importBtn = document.getElementById('library-import'); if (importBtn) importBtn.onclick = () => document.getElementById('library-files')?.click();
+    const filesEl = document.getElementById('library-files'); if (filesEl) filesEl.onchange = event => importFiles([...event.target.files]);
+    const exportBtn = document.getElementById('library-export');
+    if (exportBtn) exportBtn.onclick = async () => {
       try { download({ format: 'reader-library', version: 1, books: await Promise.all((await allBooks()).map(loadBook)) }, 'reader-library.json'); report('تم تجهيز ملف المكتبة للتنزيل.'); }
       catch (_) { report('تعذر تصدير المكتبة.', true); }
     };
@@ -400,6 +470,6 @@
       }
     });
   }
-  window.BookLibrary = { get activeBook() { return activeBook; }, open: openLibrary, close: closeLibrary, openBook, editorialCover };
+  window.BookLibrary = { get activeBook() { return activeBook; }, open: openLibrary, close: closeLibrary, openBook, editorialCover, coverSrc: resolveCoverSrc };
   window.BookLibrary.ready = initialize();
 })();

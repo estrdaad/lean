@@ -37,6 +37,7 @@
     bookmarks: {},
     pauseMarker: null, // { page, elementId, snippet, time, timestamp }
     currentChapterTitle: 'غلاف الكتاب',
+    currentSubheadingTitle: '',
     chapterPages: []
   };
 
@@ -52,6 +53,12 @@
     try {
       localStorage.setItem(readingKey('page'), state.currentPage);
       if (state.readingLocation) localStorage.setItem(readingKey('location'), JSON.stringify(state.readingLocation));
+      if ((state.currentPage > 1 || (state.readingLocation && state.readingLocation.block > 0)) && state.currentChapterTitle && state.currentChapterTitle !== 'غلاف الكتاب') {
+        localStorage.setItem(readingKey('position-label'), JSON.stringify({
+          chapter: state.currentChapterTitle,
+          subheading: state.currentSubheadingTitle || ''
+        }));
+      }
       localStorage.setItem('libby-lean-theme', state.theme);
       localStorage.setItem('libby-lean-font', state.font);
       localStorage.setItem('reader-font-size-v2', state.fontSize);
@@ -179,6 +186,7 @@
     document.documentElement.style.setProperty('--reader-viewport-height', `${window.visualViewport?.height || window.innerHeight}px`);
     if (viewCover) viewCover.classList.add('hidden');
     if (viewReader) viewReader.classList.add('active');
+    window.dispatchEvent(new Event('reader-opened'));
 
     // Recalculate horizontal pagination
     setTimeout(() => {
@@ -199,7 +207,7 @@
     const btn = document.getElementById('btn-start-reading');
     const textSpan = document.getElementById('btn-start-reading-text');
     if (btn && textSpan) {
-      textSpan.textContent = 'متابعة القراءة';
+      textSpan.textContent = 'فتح';
     }
     updatePauseMarkerUI();
   }
@@ -401,11 +409,37 @@
     }
   }
 
+  function getActiveSubheading() {
+    if (!state.readingLocation || !Number.isInteger(state.readingLocation.block)) return '';
+    const list = blocks();
+    if (!list.length) return '';
+    const chapterIds = new Set(CHAPTER_METAS.map(ch => ch.id));
+    for (let i = Math.min(state.readingLocation.block, list.length - 1); i >= 0; i--) {
+      const el = list[i];
+      if (el.id && chapterIds.has(el.id)) break;
+      if (el.matches('h3,h4')) {
+        const text = el.textContent.replace(/\s+/g, ' ').trim();
+        if (text) return text;
+      }
+      if (el.matches('h2,h1')) break;
+    }
+    return '';
+  }
+
   // --- Update HUD Stats ---
   function updateHudStats() {
     const pageNum = state.currentPage;
     const chInfo = getActiveChapterInfo(pageNum);
     state.currentChapterTitle = chInfo.title;
+    state.currentSubheadingTitle = getActiveSubheading();
+    if ((pageNum > 1 || (state.readingLocation && state.readingLocation.block > 0)) && state.currentChapterTitle) {
+      try {
+        localStorage.setItem(readingKey('position-label'), JSON.stringify({
+          chapter: state.currentChapterTitle,
+          subheading: state.currentSubheadingTitle || ''
+        }));
+      } catch (_) {}
+    }
 
     const pageCountEl = document.getElementById('stat-page-count');
     const chNameEl = document.getElementById('stat-chapter-name');

@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="reader-design.css?v=20261126-10">
   <link rel="stylesheet" href="reader-voice.css?v=20261129-1">
   <link rel="stylesheet" href="audio-edition.css?v=20261206-parts">
-  <link rel="stylesheet" href="library-redesign.css?v=20261206-chat">
+  <link rel="stylesheet" href="library-redesign.css?v=20261206-dock7">
 </head>
 <body data-theme="warm" data-reader-font="book">
 
@@ -25,7 +25,6 @@
   <section id="view-cover" aria-label="غلاف الكتاب">
     <header class="cover-view-top-bar">
       <a class="app-wordmark" href="./" aria-label="مكتبة، الصفحة الرئيسية">مكتبة<span>مساحة لفكرة جديدة</span></a>
-      <button type="button" class="btn-back-pill" data-open-library>المكتبة</button>
       <div class="cover-header-pause-slot" id="cover-header-pause-slot"></div>
     </header>
 
@@ -50,10 +49,10 @@
         <div class="cover-btn-row">
           <button type="button" class="btn-read-now-big" id="btn-start-reading">
             <svg class="libby-svg-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-            <span id="btn-start-reading-text">متابعة القراءة</span>
+            <span id="btn-start-reading-text">فتح</span>
           </button>
+          <button type="button" class="library-button" id="detail-back">المكتبة</button>
         </div>
-        <div class="detail-more"><button type="button" class="library-button" id="detail-toc">فهرس الكتاب</button><button type="button" class="library-button" id="detail-pdf">تصدير PDF</button></div>
       </div>
     </div>
   </section>
@@ -133,7 +132,7 @@
 
     <!-- BOTTOM HUD BAR (مطابق تماماً لـ Libby في الصورتين 1 و 3) -->
     <footer class="reader-hud-bottom" id="reader-hud-bottom">
-      <div class="reading-page-actions"><button type="button" class="library-button" id="reader-prev-page">الصفحة السابقة</button><span id="reader-page-label" aria-live="polite"></span><button type="button" class="library-button" id="reader-next-page">الصفحة التالية</button></div>
+      <div class="reading-page-actions"><button type="button" class="library-button" id="reader-prev-page">الصفحة السابقة</button><button type="button" class="library-button" id="reader-next-page">الصفحة التالية</button></div>
       
       <!-- Teal Progress Timeline Scrubber -->
       <div class="libby-progress-track" id="libby-progress-track" title="اسحب أو انقر للتنقل السريع بين الصفحات والفصول">
@@ -187,12 +186,15 @@
       </div>
       <div class="modal-sheet-body settings-body">
         <section id="settings-reading" role="tabpanel" aria-labelledby="settings-tab-reading">
-          <div class="settings-row"><span>الإضاءة</span><div class="theme-pill-selector"><button type="button" class="theme-pill-btn" data-theme-val="light">فاتح</button><button type="button" class="theme-pill-btn" data-theme-val="sepia">ورقي</button><button type="button" class="theme-pill-btn" data-theme-val="dark">داكن</button></div></div>
-          <fieldset class="settings-colors"><legend>لون الواجهة</legend><div id="settings-colors"></div></fieldset>
-          <label class="settings-row" for="settings-font"><span>الخط</span><select id="settings-font"><option value="book">الأصلي</option><option value="amiri">أميري</option><option value="noto">نوتو نسخ</option><option value="cairo">كايرو</option><option value="tajawal">تجوال</option><option value="almarai">المراعي</option><option value="lateef">لطيف</option><option value="rounded">مستدير</option></select></label>
-          <div class="settings-font-size"><label for="font-size-range">حجم الخط <output id="font-size-val-display">٢١</output></label><input type="range" class="font-size-range-input" id="font-size-range" aria-label="حجم خط القراءة" min="14" max="28" value="21" step="1"></div>
-          <label class="settings-row" for="reader-line-spacing"><span>تباعد السطور</span><select id="reader-line-spacing"><option value="1.65">متقارب</option><option value="2.05">مريح</option><option value="2.4">واسع</option></select></label>
-          <label class="settings-row" for="reader-text-alignment"><span>المحاذاة</span><select id="reader-text-alignment"><option value="justify">ضبط السطور</option><option value="start">بداية السطر</option></select></label>
+          <details class="settings-display-group">
+            <summary>إعدادات العرض</summary>
+            <div class="settings-row"><span>الإضاءة</span><div class="theme-pill-selector"><button type="button" class="theme-pill-btn" data-theme-val="light">فاتح</button><button type="button" class="theme-pill-btn" data-theme-val="sepia">ورقي</button><button type="button" class="theme-pill-btn" data-theme-val="dark">داكن</button></div></div>
+            <fieldset class="settings-colors"><legend>لون الواجهة</legend><div id="settings-colors"></div></fieldset>
+            <label class="settings-row" for="settings-font"><span>الخط</span><select id="settings-font"><option value="book">الأصلي</option><option value="amiri">أميري</option><option value="noto">نوتو نسخ</option><option value="cairo">كايرو</option><option value="tajawal">تجوال</option><option value="almarai">المراعي</option><option value="lateef">لطيف</option><option value="rounded">مستدير</option></select></label>
+            <div class="settings-font-size"><label for="font-size-range">حجم الخط <output id="font-size-val-display">٢١</output></label><input type="range" class="font-size-range-input" id="font-size-range" aria-label="حجم خط القراءة" min="14" max="28" value="21" step="1"></div>
+            <label class="settings-row" for="reader-line-spacing"><span>تباعد السطور</span><select id="reader-line-spacing"><option value="1.65">متقارب</option><option value="2.05">مريح</option><option value="2.4">واسع</option></select></label>
+            <label class="settings-row" for="reader-text-alignment"><span>المحاذاة</span><select id="reader-text-alignment"><option value="justify">ضبط السطور</option><option value="start">بداية السطر</option></select></label>
+          </details>
         </section>
         <section id="settings-audio" role="tabpanel" aria-labelledby="settings-tab-audio" hidden><p class="settings-loading">جارٍ تحميل الإعدادات…</p></section>
         <section id="settings-services" role="tabpanel" aria-labelledby="settings-tab-services" hidden><p class="settings-loading">جارٍ تحميل الإعدادات…</p></section>
@@ -293,15 +295,13 @@
   <!-- Core Libby Reader Script -->
   <section id="book-library" hidden aria-label="مكتبة الكتب" dir="rtl">
     <div class="library-shell">
-    <header class="library-header"><a class="app-wordmark" href="./">مكتبة</a><nav class="library-top-nav" aria-label="التنقل الرئيسي"><a href="#library-grid" aria-current="page">المكتبة</a><button type="button" id="library-marks">علاماتي</button></nav><label class="library-search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg><input id="library-search" type="search" placeholder="ابحث عن كتاب أو مؤلف" aria-label="ابحث عن كتاب أو مؤلف" autocomplete="off"></label><div class="library-actions"><button type="button" id="library-import" class="library-button">إضافة كتاب</button><details class="library-menu"><summary aria-label="خيارات المكتبة">خيارات</summary><div><button type="button" id="library-export" class="library-button">تصدير المكتبة</button><button type="button" id="library-close" class="library-button">العودة إلى الكتاب</button></div></details></div><input type="file" id="library-files" accept=".json,application/json" multiple hidden></header>
+    <header class="library-header"><a class="app-wordmark" href="./">مكتبة</a></header>
     <div class="library-heading"><span class="section-eyebrow">مساحتك للقراءة والاستماع</span><h1>كل كتاب، بداية جديدة</h1></div>
-    <section class="library-resume" aria-label="متابعة كتابك"><div class="resume-cover editorial-cover" aria-hidden="true"><span>مكتبة / مختارات</span><strong id="resume-cover-title"></strong><span id="resume-cover-author"></span></div><div class="resume-info"><span class="section-eyebrow">تابع من حيث توقفت</span><h2 id="resume-title"></h2><p id="resume-author"></p><p class="resume-chapter" id="resume-chapter"></p></div><div class="resume-actions"><p id="resume-progress-label"></p><progress id="resume-progress" max="100" value="0" aria-label="تقدم القراءة"></progress><button type="button" class="library-button primary" id="resume-reading">متابعة القراءة</button><button type="button" class="library-button" id="resume-audio">الاستماع بدلًا من ذلك</button></div></section>
+    <section class="library-resume" aria-label="متابعة كتابك"><div class="resume-cover editorial-cover" aria-hidden="true"><span>مكتبة / مختارات</span><strong id="resume-cover-title"></strong><span id="resume-cover-author"></span></div><div class="resume-info"><span class="section-eyebrow">تابع من حيث توقفت</span><h2><button type="button" class="resume-card-open" id="resume-reading"><span id="resume-title"></span></button></h2><p id="resume-author"></p><p class="resume-chapter" id="resume-chapter"></p></div><div class="resume-actions"><p id="resume-progress-label"></p><progress id="resume-progress" max="100" value="0" aria-label="تقدم القراءة"></progress></div></section>
     <p id="library-status" role="status" aria-live="polite"></p>
     <p id="reader-sync-status" role="status" aria-live="polite">يُحفظ تقدم القراءة على هذا الجهاز.</p>
-    <div class="library-shelf-heading"><h2>كتبك <span id="library-count"></span></h2><div class="library-edition-filters" role="group" aria-label="نوع النسخة"><button type="button" class="library-button" data-library-edition="all" aria-pressed="true">الكل</button><button type="button" class="library-button" data-library-edition="text" aria-pressed="false">إلكتروني</button><button type="button" class="library-button" data-library-edition="audio" aria-pressed="false">صوتي</button></div></div>
+    <div class="library-shelf-heading"><h2>كتبك <span id="library-count"></span></h2></div>
     <div id="library-grid"></div>
-    <div class="library-empty" id="library-empty" hidden><h2>لم نعثر على كتاب بهذا الاسم</h2><p>جرّب عنوانًا آخر أو ابحث باسم المؤلف.</p><button type="button" class="library-button" id="library-clear-search">مسح البحث</button></div>
-    <footer class="library-footer"><p>كتاب واحد، وطريقتان للاستمتاع به.</p><details><summary>عن المكتبة وحفظ التقدم</summary><p class="library-hint">الكتب المرفقة متاحة على أجهزتك، وتقدم القراءة متزامن ومشترك دون تسجيل دخول. الكتب المستوردة وإعدادات العرض ومواضع الاستماع تُحفظ على هذا الجهاز.</p></details></footer>
     </div>
   </section>
   <dialog id="pdf-dialog" aria-labelledby="pdf-dialog-title" closedby="any">
@@ -321,19 +321,19 @@
     </div>
     <footer class="pdf-footer"><p id="pdf-status" role="status">اختر «حفظ بصيغة PDF» في نافذة الطباعة.</p><button type="button" id="pdf-save" class="library-button primary" disabled>حفظ PDF</button></footer>
   </dialog>
-  <script src="book-library.js?v=20261206-unified"></script>
+  <script src="book-library.js?v=20261206-dock12"></script>
   <script src="vendor/floating-ui-core.js"></script>
   <script src="vendor/floating-ui-dom.js"></script>
-  <script src="reader-design.js?v=20261126-10"></script>
-  <script src="libby-reader.js?v=20261206-chat"></script>
+  <script src="reader-design.js?v=20261206-dock8"></script>
+  <script src="libby-reader.js?v=20261206-dock1"></script>
   <script src="book-pdf.js"></script>
   <script src="firebase-config.js"></script>
   <script src="reader-sync.js"></script>
   <script src="reader-links.js"></script>
-  <script src="reader-voice-core.js?v=20261129-7"></script>
-  <script src="reader-voice.js?v=20261206-settings"></script>
-  <script src="audio-edition.js?v=20261206-chat"></script>
-  <script src="unified-settings.js?v=20261206-chat"></script>
-  <script src="library-redesign.js?v=20261206-chat"></script>
+  <script src="reader-voice-core.js?v=20261206-dock6"></script>
+  <script src="reader-voice.js?v=20261206-dock7"></script>
+  <script src="audio-edition.js?v=20261206-dock5"></script>
+  <script src="unified-settings.js?v=20261206-dock11"></script>
+  <script src="library-redesign.js?v=20261206-dock9"></script>
 </body>
 </html>

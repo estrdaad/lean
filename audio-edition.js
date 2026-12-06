@@ -15,7 +15,7 @@
         <label class="ae-seek-label" for="ae-seek">موضع التشغيل داخل المقطع</label>
         <input id="ae-seek" type="range" min="0" max="1" value="0" step="1" dir="ltr" disabled>
         <div class="ae-times" dir="ltr"><span id="ae-elapsed">0:00</span><span id="ae-duration">0:00</span></div>
-        <div class="ae-transport" dir="ltr"><button data-action="previous" aria-label="المقطع السابق">|◀</button><button data-action="back" aria-label="رجوع 15 ثانية">↶ 15</button><button data-action="play" id="ae-play" aria-label="تشغيل">▶</button><button data-action="forward" aria-label="تقديم 15 ثانية">15 ↷</button><button data-action="next" aria-label="المقطع التالي">▶|</button></div>
+        <div class="ae-transport" dir="rtl"><button type="button" class="ae-side-btn" data-action="library" aria-label="المكتبة" title="المكتبة"></button><div class="ae-transport-core" dir="ltr"><button type="button" data-action="previous" aria-label="المقطع السابق" title="المقطع السابق"></button><button type="button" data-action="back" aria-label="رجوع 15 ثانية" title="رجوع 15 ثانية"></button><button type="button" data-action="play" id="ae-play" aria-label="تشغيل" title="تشغيل"></button><button type="button" data-action="forward" aria-label="تقديم 15 ثانية" title="تقديم 15 ثانية"></button><button type="button" data-action="next" aria-label="المقطع التالي" title="المقطع التالي"></button></div><button type="button" class="ae-side-btn" data-action="reader-settings" aria-label="الإعدادات" title="الإعدادات"></button></div>
 
         <div class="ae-delivery"><p id="ae-status" role="status" aria-live="polite"></p><button data-action="retry" id="ae-retry" hidden>إعادة المحاولة من موضعي</button></div><p id="ae-timer"></p>
         <dialog id="ae-usage" aria-labelledby="ae-usage-title"><div class="ae-quota-heading"><h2 id="ae-usage-title">الصوت والاستخدام</h2><button data-action="close-usage" autofocus>إغلاق</button></div>        <div class="ae-options"><label>السرعة<select id="ae-rate"><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select></label><label>مؤقّت النوم<select id="ae-sleep"><option value="0">متوقف</option><option value="15">15 دقيقة</option><option value="30">30 دقيقة</option><option value="60">60 دقيقة</option><option value="chapter">نهاية الفصل</option></select></label><button data-action="bookmark">＋ حفظ علامة</button></div><strong id="ae-source"></strong><p id="ae-part"></p><p id="ae-storage" hidden></p><p id="ae-usage-status"></p>
@@ -71,18 +71,39 @@
     $('current').textContent = chapter?.title || 'لا توجد فصول صوتية';
     const part = state.chapterId === selected ? state.part : saved.part || 0;
     $('part').textContent = chapter ? `المقطع ${Math.min(part + 1, chapter.parts)} من ${chapter.parts}` : '';
-    const playIcon = window.ReaderIcons?.[state.playing ? 'pause' : 'play'];
-    if (playIcon) $('play').innerHTML = playIcon; else $('play').textContent = state.playing ? 'Ⅱ' : '▶';
-    $('play').setAttribute('aria-label', state.playing ? 'إيقاف مؤقت' : 'تشغيل');
+    const isLoading = state.replyLoading || state.phase === 'loading';
+    const isPlaying = state.playing || state.replyPlaying;
+    const sideSettingsBtn = screen.querySelector('[data-action="reader-settings"]');
+    if (sideSettingsBtn) {
+      const inDiscuss = Boolean(state.inDiscussion);
+      const wantIcon = inDiscuss ? 'message' : 'settings';
+      if (sideSettingsBtn.dataset.iconState !== wantIcon) {
+        sideSettingsBtn.dataset.iconState = wantIcon;
+        if (window.ReaderIcons?.[wantIcon]) sideSettingsBtn.innerHTML = window.ReaderIcons[wantIcon];
+        const lbl = inDiscuss ? 'المحادثة' : 'الإعدادات';
+        sideSettingsBtn.setAttribute('aria-label', lbl);
+        sideSettingsBtn.title = lbl;
+        sideSettingsBtn.classList.toggle('is-discussion-active', inDiscuss);
+      }
+    }
+    $('play').classList.toggle('is-loading', isLoading);
+    if (isLoading) {
+      $('play').innerHTML = '<svg class="reader-icon ae-spinner" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+      $('play').setAttribute('aria-label', 'جارٍ تحميل الرد…');
+    } else {
+      const playIcon = window.ReaderIcons?.[isPlaying ? 'pause' : 'play'];
+      if (playIcon) $('play').innerHTML = playIcon; else $('play').textContent = isPlaying ? 'Ⅱ' : '▶';
+      $('play').setAttribute('aria-label', isPlaying ? 'إيقاف مؤقت' : 'تشغيل');
+    }
     $('seek').disabled = !state.duration;
     if (!seeking) { $('seek').max = state.duration || 1; $('seek').value = state.time; }
     $('elapsed').textContent = time(state.time); $('duration').textContent = time(state.duration);
     setText($('usage-status'), state.status || 'جاهز للاستماع.');
-    setText($('status'), state.phase === 'error' ? 'تعذر تشغيل الصوت. أعد المحاولة.' : state.phase === 'loading' ? 'جارٍ تجهيز الصوت…' : state.playing ? 'جارٍ الاستماع' : state.paused ? 'متوقف مؤقتًا' : 'جاهز للاستماع. اضغط تشغيل للمتابعة من آخر موضع.');
+    setText($('status'), state.replyLoading ? 'جارٍ تحضير رد النقاش…' : state.replyPlaying ? 'جارٍ قراءة رد النقاش' : state.phase === 'error' ? 'تعذر تشغيل الصوت. أعد المحاولة.' : state.phase === 'loading' ? 'جارٍ تجهيز الصوت…' : state.playing ? 'جارٍ الاستماع' : state.paused ? 'متوقف مؤقتًا' : 'جاهز للاستماع. اضغط تشغيل للمتابعة من آخر موضع.');
     const sources = { idle: 'لم يُطلب صوت بعد', checking: 'فحص المقاطع المحفوظة أولًا؛ قد يُولّد المقطع إن لم يوجد', cache: 'محفوظ على جهازك · دون تحويل جديد', 'cloud-cache': 'محفوظ على الخادم · دون تحويل جديد', network: 'صوت مولّد حديثًا · احتُسب ضمن التحويل', unknown: 'وصل الصوت؛ لم يحدد الخادم هل كان محفوظًا أم مولّدًا حديثًا' };
     setText($('source'), state.phase === 'error' && state.source === 'checking' ? 'تعذر إكمال الطلب · يمكنك إعادة المحاولة' : sources[state.source] || sources.idle);
     $('retry').hidden = state.phase !== 'error';
-    screen.querySelector('.ae-delivery').hidden = !['error', 'loading'].includes(state.phase);
+    screen.querySelector('.ae-delivery').hidden = !state.replyLoading && !['error', 'loading'].includes(state.phase);
     $('storage').hidden = state.storageAvailable;
     setText($('storage'), state.storageAvailable ? '' : 'تعذر الحفظ على هذا الجهاز. يمكن جلب المقاطع المحفوظة على الخادم؛ وقد تحتاج إلى اتصال عند العودة إليها.');
     renderQuota();
@@ -216,6 +237,12 @@
     if (!event.target.closest('#audio-edition, #settings-audio, #settings-services')) return;
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'usage') { if (window.ReaderSettings) window.ReaderSettings.open('audio'); else $('usage').showModal(); }
+    if (action === 'library') { window.BookLibrary?.open(); return; }
+    if (action === 'reader-settings') {
+      if (voice.snapshot.inDiscussion) window.ReaderSettings?.openChat();
+      else window.ReaderSettings?.open('reading');
+      return;
+    }
     if (action === 'close-usage') $('usage').close();
     if (action === 'close-chapters') $('chapter-dialog').close();
     if (action === 'close') { close(); return; }
@@ -228,10 +255,24 @@
       if (section) { section.open = true; fillParts(section); section.scrollIntoView({ block: 'start', behavior: 'instant' }); section.querySelector('summary').focus({ preventScroll: true }); followCurrent(true); }
     }
     if (action === 'play' || action === 'retry') {
-      if (state.playing || state.paused) voice.togglePlayPause();
-      else if (pendingBlock !== null) { const index = pendingBlock; pendingBlock = null; voice.playFromBlock(index); }
-      else if (state.chapterId === selected) start(selected, state.part, state.time, state.startBlock);
-      else if (selected) start(selected, saved.chapterId === selected ? saved.part : 0, saved.chapterId === selected ? saved.time : 0, saved.chapterId === selected ? saved.startBlock : null);
+      if (state.replyPlaying || state.replyLoading) { voice.stopReplyAudio?.(); render(); return; }
+      if (state.inDiscussion) { voice.replayLastReply?.(); render(); return; }
+      const wasPlaying = state.playing;
+      if (state.playing || state.paused) {
+        voice.togglePlayPause();
+        if (!wasPlaying && state.blockIndexes?.length) revealSpokenBlock(state.blockIndexes[0]);
+      }
+      else if (pendingBlock !== null) { const index = pendingBlock; pendingBlock = null; voice.playFromBlock(index); revealSpokenBlock(index); }
+      else if (state.chapterId === selected) { start(selected, state.part, state.time, state.startBlock); if (state.blockIndexes?.length) revealSpokenBlock(state.blockIndexes[0]); }
+      else if (selected) {
+        const startPart = saved.chapterId === selected ? saved.part : 0;
+        const startTime = saved.chapterId === selected ? saved.time : 0;
+        const startBlock = saved.chapterId === selected ? saved.startBlock : null;
+        start(selected, startPart, startTime, startBlock);
+        const parts = voice.getChapterParts(selected);
+        const targetBlock = Number.isInteger(startBlock) ? startBlock : parts?.[startPart]?.blockIndexes?.[0];
+        if (Number.isInteger(targetBlock)) revealSpokenBlock(targetBlock);
+      }
     }
     if (action === 'back' || action === 'forward') voice.seek(state.time + (action === 'back' ? -15 : 15));
     if ((action === 'previous' || action === 'next') && selected) {
@@ -259,11 +300,21 @@
   screen.addEventListener('keydown', event => {
     if (event.target.matches('input,select,button,summary') || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.code === 'Space') { event.preventDefault(); $('play').click(); }
-    if (event.key === 'Escape' && !$('usage').open) close();
   });
   window.addEventListener('pagehide', () => { if (voice && !screen.hidden) persist(); });
   document.addEventListener('visibilitychange', () => { if (voice && !screen.hidden) persist(); });
   let highlighted = [], highlightedSignature = null;
+  function revealSpokenBlock(spokenIndex) {
+    if (!Number.isInteger(spokenIndex) || spokenIndex < 0) return;
+    const spokenBlocks = [...document.querySelectorAll('#book-article p,#book-article h1,#book-article h2,#book-article h3,#book-article h4,#book-article li')];
+    const targetEl = spokenBlocks[spokenIndex];
+    if (!targetEl || typeof window.LibbyApp?.restoreProgress !== 'function') return;
+    const fullBlocks = [...document.querySelectorAll('#book-article p,#book-article h1,#book-article h2,#book-article h3,#book-article h4,#book-article li,#book-article figure,#book-article table')];
+    const fullIdx = fullBlocks.indexOf(targetEl);
+    if (fullIdx >= 0) {
+      window.LibbyApp.restoreProgress({ page: window.LibbyApp.state.currentPage, location: { block: fullIdx, offset: 0 }, pause: window.LibbyApp.state.pauseMarker });
+    }
+  }
   function clearHighlight() {
     highlighted.forEach(el => el.classList.remove('is-spoken-block'));
     highlighted = []; highlightedSignature = null;
@@ -276,6 +327,7 @@
     const blocks = [...document.querySelectorAll('#book-article p,#book-article h1,#book-article h2,#book-article h3,#book-article h4,#book-article li')];
     highlighted = state.blockIndexes.map(index => blocks[index]).filter(Boolean);
     highlighted.forEach(el => el.classList.add('is-spoken-block'));
+    if (state.playing) revealSpokenBlock(state.blockIndexes[0]);
   }
   let measuredHeight = 0;
   function resizePlayer() {
@@ -287,7 +339,7 @@
   }
   new ResizeObserver(resizePlayer).observe(screen);
   const listen = document.createElement('button'); listen.id = 'paragraph-listen'; listen.type = 'button';
-  listen.textContent = 'استماع من هنا'; listen.hidden = true; document.body.append(listen);
+  listen.textContent = 'نقاش'; listen.hidden = true; document.body.append(listen);
   let chosenBlock = null;
   const article = document.getElementById('book-article');
   article.addEventListener('click', event => {
@@ -298,10 +350,16 @@
     chosenBlock = [...article.querySelectorAll('p,h1,h2,h3,h4,li')].indexOf(block);
     window.LibbyApp.toggleHud(true);
     listen.hidden = false;
-    listen.style.left = Math.max(12, Math.min(innerWidth - 170, event.clientX - 70)) + 'px';
+    listen.style.left = Math.max(12, Math.min(innerWidth - 130, event.clientX - 50)) + 'px';
     listen.style.top = Math.max(90, Math.min(innerHeight - measuredHeight - 100, event.clientY + 12)) + 'px';
   }, true);
-  listen.onclick = () => { listen.hidden = true; if (chosenBlock !== null) window.AudioEdition.listenToBlock(chosenBlock); };
+  listen.onclick = () => {
+    listen.hidden = true;
+    if (screen.hidden) open();
+    persist();
+    voice?.discussAndSpeak?.('ادخل في الفكرة مباشرة دون أي مقدمة أو ترحيب: وضّح جوهر هذا الفصل والفقرة واربطها بحالة عملية أو مثال واقعي.', { blockIndex: chosenBlock, forceSpeak: true });
+    render();
+  };
   document.addEventListener('click', event => { if (!article.contains(event.target) && event.target !== listen) listen.hidden = true; });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') listen.hidden = true; });
   window.addEventListener('reader-progress-changed', () => { listen.hidden = true; });
@@ -316,11 +374,10 @@
     $('title').textContent = book.title; $('author').textContent = book.author;
 
     document.getElementById('btn-voice-read')?.addEventListener('click', open);
-    const coverButton = document.createElement('button'); coverButton.type = 'button'; coverButton.className = 'library-button detail-audio'; coverButton.textContent = 'قراءة مع الاستماع'; coverButton.onclick = open;
-    document.querySelector('.cover-btn-row')?.append(coverButton);
-    let restorePlayer = false;
-    try { restorePlayer = sessionStorage.getItem(`reader-inline-player-${book.id}`) === '1'; } catch {}
-    if (new URLSearchParams(location.search).get('edition') === 'audio' || restorePlayer) open();
+    window.addEventListener('reader-voice-state-changed', () => { if (!screen.hidden) render(); });
+    window.addEventListener('reader-opened', () => { if (screen.hidden) open(); });
+    const readerActive = document.getElementById('view-reader')?.classList.contains('active');
+    if (readerActive || new URLSearchParams(location.search).get('edition') === 'audio') open();
   }
   if (window.ReaderVoice) initialize(); else window.addEventListener('reader-voice-ready', initialize, { once: true });
 })();

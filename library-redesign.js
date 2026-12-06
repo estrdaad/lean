@@ -10,12 +10,13 @@
     const { state } = window.LibbyApp;
     const book = window.BookLibrary.activeBook;
     const percent = state.totalPages > 1 ? Math.round((state.currentPage - 1) / (state.totalPages - 1) * 100) : 0;
-    const label = percent ? `أنجزت ${number(percent)}٪ من الكتاب` : 'فكرتك التالية تبدأ من هنا';
+    const label = percent ? `أنجزت ${number(percent)}٪ من الكتاب` : '';
     byId('resume-progress').value = byId('detail-progress').value = percent;
     byId('resume-progress-label').textContent = byId('detail-progress-label').textContent = label;
-    byId('resume-chapter').textContent = state.currentChapterTitle || 'عد إلى الفكرة التي توقفت عندها.';
-    byId('reader-page-label').textContent = `${number(state.currentPage)} من ${number(state.totalPages)} · ${number(percent)}٪`;
-    byId('btn-start-reading-text').textContent = state.currentPage > 1 ? 'متابعة القراءة' : 'ابدأ القراءة';
+    byId('resume-chapter').textContent = state.currentSubheadingTitle && state.currentSubheadingTitle !== state.currentChapterTitle
+      ? `${state.currentChapterTitle} — ${state.currentSubheadingTitle}`
+      : (state.currentChapterTitle || 'عد إلى الفكرة التي توقفت عندها.');
+    byId('btn-start-reading-text').textContent = 'فتح';
     for (const element of document.querySelectorAll('[data-rail-chapter]')) {
       const chapter = state.chapterPages.find(ch => ch.id === element.dataset.railChapter);
       const active = chapter && state.currentChapterTitle === chapter.title;
@@ -25,6 +26,23 @@
     document.title = byId('book-library').hidden ? `${book.title} — مكتبة` : 'مكتبة — مساحة لفكرة جديدة';
   }
 
+  function applyActiveCover() {
+    const book = window.BookLibrary?.activeBook;
+    const src = window.BookLibrary?.coverSrc?.(book);
+    if (!src) return;
+    for (const container of document.querySelectorAll('.resume-cover, .detail-editorial-cover')) {
+      container.classList.add('has-cover-image');
+      let img = container.querySelector('img.book-cover-img');
+      if (!img) {
+        img = document.createElement('img');
+        img.className = 'book-cover-img';
+        img.alt = '';
+        container.prepend(img);
+      }
+      if (img.getAttribute('src') !== src) img.src = src;
+    }
+  }
+
   async function initialize() {
     await window.BookLibrary.ready;
     await window.LibbyApp.ready;
@@ -32,15 +50,7 @@
     for (const id of ['detail-cover-title', 'resume-cover-title', 'resume-title']) byId(id).textContent = book.title;
     for (const id of ['detail-cover-author', 'resume-cover-author', 'resume-author']) byId(id).textContent = book.author.replace(/\s*\([^)]*\)/g, '');
     byId('resume-reading').onclick = () => { window.BookLibrary.close(); window.LibbyApp.openReader(); };
-    byId('resume-audio').onclick = () => { window.BookLibrary.close(); audio(); };
-    byId('detail-pdf').onclick = () => window.BookPDF.open(book).catch(() => { byId('libby-toast').textContent = 'تعذر تجهيز معاينة PDF. حاول مجددًا.'; byId('libby-toast').classList.add('show'); });
-    byId('detail-toc').onclick = () => {
-      window.LibbyApp.openReader();
-      if (matchMedia('(min-width: 1100px)').matches) {
-        document.body.classList.remove('sidebar-collapsed'); reflow();
-        byId('reading-chapters').querySelector('button')?.focus();
-      } else byId('btn-hud-toc').click();
-    };
+    byId('detail-back').onclick = () => window.BookLibrary.open();
     byId('reader-prev-page').onclick = () => window.LibbyApp.prevPage();
     byId('reader-next-page').onclick = () => window.LibbyApp.nextPage();
     byId('sidebar-audio').onclick = audio;
@@ -66,20 +76,25 @@
       const span = document.createElement('span'); span.className = 'hud-control-label'; span.textContent = label;
       byId(id).append(span); byId(id).setAttribute('aria-label', label);
     }
-    byId('library-marks').onclick = () => {
+    const marksBtn = byId('library-marks');
+    if (marksBtn) marksBtn.onclick = () => {
       window.BookLibrary.close(); window.LibbyApp.openReader(); window.LibbyApp.openBookmarks();
     };
     const more = byId('reader-tools-toggle'); more.setAttribute('aria-label', 'المزيد من أدوات القراءة');
-    for (const [action, icon] of [['previous','previous'],['next','next']]) {
+    for (const [action, icon] of [['library','library'],['previous','previous'],['back','rewind15'],['forward','forward15'],['next','next'],['reader-settings','settings']]) {
       const button = document.querySelector(`#audio-edition [data-action="${action}"]`);
       if (button && window.ReaderIcons?.[icon]) button.innerHTML = window.ReaderIcons[icon];
     }
-    for (const [action, label] of [['back','رجوع ١٥ث'],['forward','تقديم ١٥ث']]) document.querySelector(`#audio-edition [data-action="${action}"]`).textContent = label;
+    const prevPageBtn = byId('reader-prev-page'), nextPageBtn = byId('reader-next-page');
+    if (prevPageBtn && window.ReaderIcons?.chevronRight) { prevPageBtn.innerHTML = window.ReaderIcons.chevronRight; prevPageBtn.setAttribute('aria-label', 'الصفحة السابقة'); prevPageBtn.title = 'الصفحة السابقة'; }
+    if (nextPageBtn && window.ReaderIcons?.chevronLeft) { nextPageBtn.innerHTML = window.ReaderIcons.chevronLeft; nextPageBtn.setAttribute('aria-label', 'الصفحة التالية'); nextPageBtn.title = 'الصفحة التالية'; }
     window.addEventListener('reader-progress-changed', updateProgress);
-    window.addEventListener('library-opened', updateProgress);
+    window.addEventListener('library-opened', () => { updateProgress(); applyActiveCover(); });
     window.addEventListener('library-closed', updateProgress);
+    window.addEventListener('library-catalog-ready', applyActiveCover);
     new MutationObserver(updateProgress).observe(byId('stat-page-count'), { childList: true, subtree: true });
     updateProgress();
+    applyActiveCover();
     const params = new URLSearchParams(location.search);
     if (params.get('view') === 'reader') window.LibbyApp.openReader();
     else if (!params.has('book') && !params.has('edition') && !params.has('chapter') && !params.has('block') && !location.hash) await window.BookLibrary.open();
