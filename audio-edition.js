@@ -344,16 +344,12 @@
       const parts = voice.getChapterParts(ch.id);
       for (const part of parts) {
         if (!part.blockIndexes?.length) continue;
-        const unitLabel = `${part.cached ? '●' : '○'} وحدة ${part.number.toLocaleString('ar-SA')} · ${part.wordCount.toLocaleString('ar-SA')} كلمة (~${part.estimatedMinutes.toLocaleString('ar-SA')} د) · ${part.cached ? 'محوّلة' : 'لم تُحوّل بعد'}`;
         part.blockIndexes.forEach((bIdx, pos) => {
           const el = blocks[bIdx];
           if (!el) return;
           el.classList.add('audio-unit-block', part.cached ? 'is-audio-ready' : 'is-audio-pending');
           el.dataset.audioUnitId = part.id || `${ch.id}:${part.index}`;
-          if (pos === 0) {
-            el.classList.add('audio-unit-start');
-            el.dataset.audioUnitLabel = unitLabel;
-          }
+          if (pos === 0) el.classList.add('audio-unit-start');
         });
       }
     }
@@ -384,6 +380,13 @@
   actionBar.setAttribute('aria-label', 'خيارات المقطع المحدد');
   actionBar.hidden = true;
 
+  const metaRow = document.createElement('div');
+  metaRow.id = 'paragraph-meta';
+  metaRow.dir = 'ltr';
+
+  const btnRow = document.createElement('div');
+  btnRow.className = 'paragraph-btn-row';
+
   const readBtn = document.createElement('button');
   readBtn.id = 'paragraph-read';
   readBtn.type = 'button';
@@ -398,7 +401,13 @@
   listen.title = 'نقاش حول هذا الجزء';
   listen.innerHTML = window.ReaderIcons?.message || '💬';
 
-  actionBar.append(readBtn, listen);
+  const miniBookmarkSvg = '<svg class="pm-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"/></svg>';
+  const miniClockSvg = '<svg class="pm-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+  const miniStatusEmptySvg = '<svg class="pm-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>';
+  const miniStatusFilledSvg = '<svg class="pm-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.2" fill="currentColor" stroke="none"/></svg>';
+
+  btnRow.append(readBtn, listen);
+  actionBar.append(metaRow, btnRow);
   document.body.append(actionBar);
 
   let chosenBlock = null;
@@ -409,12 +418,22 @@
     if (idx < 0) return;
     chosenBlock = idx;
     const unit = voice?.findUnitForBlock?.(idx);
-    readBtn.title = unit
-      ? (unit.cached ? `قراءة الوحدة ${unit.partNumber} (محوّلة · ~${unit.estimatedMinutes} د)` : `قراءة الوحدة ${unit.partNumber} (~${unit.estimatedMinutes} د)`)
-      : 'قراءة الوحدة الصوتية';
+    if (unit) {
+      const chNum = unit.chapterNumber || 1;
+      const unitNum = unit.partNumber || 1;
+      const mins = Number(unit.estimatedMinutes || 0).toFixed(1).replace(/\.0$/, '');
+      const statusSvg = unit.cached ? miniStatusFilledSvg : miniStatusEmptySvg;
+      metaRow.innerHTML = `<span class="pm-group">${miniBookmarkSvg}<span>${chNum}</span></span><span class="pm-unit">${unitNum}</span><span class="pm-group"><span>${mins}</span>${miniClockSvg}</span><span class="pm-status" title="${unit.cached ? 'تم التحويل' : 'لم يتم التحويل بعد'}">${statusSvg}</span>`;
+      metaRow.hidden = false;
+      readBtn.title = unit.cached ? `قراءة الوحدة ${unitNum} (محوّلة · ${mins} د)` : `قراءة الوحدة ${unitNum} (${mins} د)`;
+    } else {
+      metaRow.hidden = true;
+      readBtn.title = 'قراءة الوحدة الصوتية';
+    }
     actionBar.hidden = false;
-    actionBar.style.left = Math.max(12, Math.min(innerWidth - 124, clientX - 52)) + 'px';
-    actionBar.style.top = Math.max(72, Math.min(innerHeight - measuredHeight - 80, clientY + 12)) + 'px';
+    const barW = Math.max(128, actionBar.offsetWidth || 128);
+    actionBar.style.left = Math.max(12, Math.min(innerWidth - barW - 12, clientX - barW / 2)) + 'px';
+    actionBar.style.top = Math.max(72, Math.min(innerHeight - measuredHeight - 104, clientY + 12)) + 'px';
   }
   function handleTextSelection() {
     const sel = window.getSelection?.();

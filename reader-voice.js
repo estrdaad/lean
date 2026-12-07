@@ -2486,6 +2486,7 @@
           const part = ch.parts[idx];
           return {
             chapterId: ch.id,
+            chapterNumber: (ch.index || 0) + 1,
             chapterTitle: ch.title,
             reader: ch.reader || null,
             partIndex: idx,
