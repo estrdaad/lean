@@ -384,7 +384,7 @@
   let pendingPlaybackOffset = 0;
   let playbackPhase = 'idle';
   let audioDelivery = 'idle';
-  const PREFETCH_AHEAD = 2;
+  const PREFETCH_AHEAD = 3;
   const prefetchGate = Core.createPrefetchGate({
     requiredConsecutive: 3,
     windowMs: 10 * 60 * 1000
@@ -393,8 +393,8 @@
   let prefetchChain = Promise.resolve();
   let prefetchMap = new Map(); // prefetchKey -> Promise<{ blob, source, engine } | null>
 
-  function makePrefetchKey(text) {
-    return Core.makeAudioCacheKey(settings.ttsEngine || 'auto', settings.chirpVoice, settings.speakingRate, text);
+  function makePrefetchKey(text, voiceOpts = {}) {
+    return Core.makeAudioCacheKey(settings.ttsEngine || 'auto', voiceOpts.voice || settings.chirpVoice, settings.speakingRate, text);
   }
 
   async function normalizeAudioBlob(blob) {
@@ -901,11 +901,12 @@
       }
     }
 
-    rawAudioChapters = rawChapters;
+    const contentChapters = Core.filterFrontMatterChapters ? Core.filterFrontMatterChapters(rawChapters) : rawChapters;
+    rawAudioChapters = contentChapters;
     const planSignature = `${sig}|${settings.chirpVoice}|${settings.speakingRate}`;
     if (cachePlanSignature !== planSignature) { preservedChapterIds = null; cachePlanSignature = planSignature; }
-    // Until cache inspection succeeds, retain the historical request boundaries.
-    bookStructure = Core.buildChapterSegments(rawChapters, { ...chunkOpts, efficientPacking: true, preserveChapterIds: preservedChapterIds || rawChapters.map(ch => ch.id) });
+    // Keep 2-5 min word-unit packing active immediately; honor cache-preserved chapters once inspected.
+    bookStructure = Core.buildChapterSegments(contentChapters, { ...chunkOpts, efficientPacking: true, preserveChapterIds: preservedChapterIds || [] });
     bookStructureSignature = sig;
     return bookStructure;
   }
@@ -1178,7 +1179,7 @@
 
     if (!playback.isPlaying) return;
     if (settings.autoNextChapter && nextChapter) {
-      playChapter(nextChapter.id, 0);
+      playChapter(nextChapter.id, 0, 0, null, { preservePrefetch: true });
     } else {
       stopReading(true);
       setReadStatus(`انتهت قراءة فصل «${chapter.title}».`);
@@ -1215,11 +1216,11 @@
     activeEngine: 'chirp3'
   };
 
-  function stopAudioHardware() {
+  function stopAudioHardware(preservePrefetch = false) {
     playbackGeneration += 1;
     if (cancelActivePlayback) cancelActivePlayback();
     if (activeAbort) { activeAbort.abort(); activeAbort = null; }
-    if (prefetchAbort) { prefetchAbort.abort(); prefetchAbort = null; }
+    if (!preservePrefetch && prefetchAbort) { prefetchAbort.abort(); prefetchAbort = null; }
     if (activeAudio) {
       activeAudio.onended = null;
       activeAudio.onerror = null;
@@ -1230,8 +1231,10 @@
       URL.revokeObjectURL(activeAudioUrl);
       activeAudioUrl = null;
     }
-    prefetchMap.clear();
-    prefetchChain = Promise.resolve();
+    if (!preservePrefetch) {
+      prefetchMap.clear();
+      prefetchChain = Promise.resolve();
+    }
   }
 
   function stopReading(resetPosition = false) {
@@ -1281,7 +1284,7 @@
     playCurrentChunk();
   }
 
-  function playChapter(chapterId, startPartIndex = 0, startTime = 0, startBlock = null) {
+  function playChapter(chapterId, startPartIndex = 0, startTime = 0, startBlock = null, options = {}) {
     if (document.body.dataset.edition !== 'audio' && document.body.dataset.unifiedAudio !== 'true') openDock('read');
     const structure = buildActiveBookChapters();
     const chapter = structure.chapters.find(c => c.id === chapterId || c.mergedChapterIds?.includes(chapterId)) || structure.chapters[0];
@@ -1289,9 +1292,9 @@
       setReadStatus('لا يوجد نص مقروء في هذا الفصل.');
       return;
     }
-    stopAudioHardware();
+    stopAudioHardware(Boolean(options.preservePrefetch));
     applyChapterReader(chapter);
-    prefetchGate.reset();
+    if (!options.preservePrefetch) prefetchGate.reset();
     primeAudioForMobile();
     pendingPlaybackOffset = Math.max(0, Number(startTime) || 0);
     playback.mode = 'chapter';
@@ -1326,12 +1329,37 @@
       ensureLookaheadChunks(aheadCount);
     }
 
-    // Prune stale prefetch entries outside the active lookahead window
-    const keepKeys = new Set();
-    for (let offset = 0; offset <= aheadCount; offset++) {
-      const idx = playback.chunkIndex + offset;
-      if (idx < playback.chunks.length) keepKeys.add(makePrefetchKey(playback.chunks[idx].text));
+    const upcoming = [];
+    const currentVoiceOpts = { voice: settings.chirpVoice, wavenetVoice: settings.wavenetVoice };
+    for (let offset = 1; offset <= aheadCount; offset++) {
+      const nextIdx = playback.chunkIndex + offset;
+      if (nextIdx < playback.chunks.length) {
+        upcoming.push({ text: playback.chunks[nextIdx].text, voiceOpts: currentVoiceOpts });
+      } else if (playback.mode === 'chapter' && settings.autoNextChapter) {
+        const structure = buildActiveBookChapters();
+        let chIdx = structure.chapters.findIndex(c => c.id === playback.chapterId);
+        let overflow = nextIdx - playback.chunks.length;
+        while (chIdx >= 0 && chIdx + 1 < structure.chapters.length) {
+          chIdx += 1;
+          const nextCh = structure.chapters[chIdx];
+          if (!nextCh?.parts?.length) continue;
+          if (overflow < nextCh.parts.length) {
+            const vOpts = nextCh.reader
+              ? { voice: nextCh.reader.id, wavenetVoice: nextCh.reader.wavenetId }
+              : currentVoiceOpts;
+            upcoming.push({ text: nextCh.parts[overflow].text, voiceOpts: vOpts });
+            break;
+          }
+          overflow -= nextCh.parts.length;
+        }
+      }
     }
+
+    const keepKeys = new Set();
+    if (playback.chunks[playback.chunkIndex]) {
+      keepKeys.add(makePrefetchKey(playback.chunks[playback.chunkIndex].text, currentVoiceOpts));
+    }
+    for (const item of upcoming) keepKeys.add(makePrefetchKey(item.text, item.voiceOpts));
     for (const k of prefetchMap.keys()) {
       if (!keepKeys.has(k)) prefetchMap.delete(k);
     }
@@ -1341,29 +1369,16 @@
     }
     const signal = prefetchAbort.signal;
 
-    const nextTexts = [];
-    for (let offset = 1; offset <= aheadCount; offset++) {
-      const nextIdx = playback.chunkIndex + offset;
-      if (nextIdx < playback.chunks.length) {
-        nextTexts.push(playback.chunks[nextIdx].text);
-      } else if (playback.mode === 'chapter' && settings.autoNextChapter && offset === 1) {
-        const structure = buildActiveBookChapters();
-        const chIdx = structure.chapters.findIndex(c => c.id === playback.chapterId);
-        const nextChapter = chIdx >= 0 ? structure.chapters[chIdx + 1] : null;
-        if (nextChapter?.parts?.[0]?.text) nextTexts.push(nextChapter.parts[0].text);
-      }
-    }
-
-    for (const nextText of nextTexts) {
-      const key = makePrefetchKey(nextText);
+    for (const item of upcoming) {
+      const key = makePrefetchKey(item.text, item.voiceOpts);
       if (prefetchMap.has(key)) continue;
 
       const task = prefetchChain.then(async () => {
         if (signal.aborted || !playback.isPlaying) return null;
         try {
-          const res = await synthesizeClip(nextText, signal);
+          const res = await synthesizeClip(item.text, signal, item.voiceOpts);
           if (res && res.source === 'network' && res.engine === 'gemini-tts' && !signal.aborted) {
-            await new Promise(r => setTimeout(r, 1200));
+            await new Promise(r => setTimeout(r, 800));
           }
           return res;
         } catch {
@@ -1424,9 +1439,8 @@
       renderBatchProgressUI();
       renderChaptersList();
 
-      // Immediately prepare the next clip as soon as the current clip starts playing
-      // (1 clip ahead right away, expanding to PREFETCH_AHEAD once continuous listening is confirmed).
-      prefetchUpcomingChunks(prefetchGate.isUnlocked() ? PREFETCH_AHEAD : 1);
+      // Continuously prepare upcoming clips one-by-one into the next chapter for zero-gap transitions.
+      prefetchUpcomingChunks(PREFETCH_AHEAD);
       refreshRemoteStatus();
       await playBlobReliably(result.blob, generation);
       if (!playback.isPlaying || generation !== playbackGeneration) return;

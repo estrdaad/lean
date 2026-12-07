@@ -191,8 +191,14 @@
     // Recalculate horizontal pagination
     setTimeout(() => {
       recalculatePagination(false);
-      const p = targetPage || state.currentPage || 1;
-      goToPage(targetPage ? p : (resumeLocation ? pageAtLocation(resumeLocation) : p), false);
+      let startPage = targetPage || state.currentPage || 1;
+      if (!targetPage && !resumeLocation && startPage <= 1 && state.chapterPages?.length) {
+        const firstReal = window.ReaderVoiceCore?.filterFrontMatterChapters
+          ? window.ReaderVoiceCore.filterFrontMatterChapters(state.chapterPages)[0]
+          : null;
+        if (firstReal?.page > 1) startPage = firstReal.page;
+      }
+      goToPage(targetPage ? startPage : (resumeLocation ? pageAtLocation(resumeLocation) : startPage), false);
     }, 60);
   }
 

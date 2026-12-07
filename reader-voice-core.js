@@ -559,6 +559,36 @@
     return { recordCompletedClip, isUnlocked, reset, count };
   }
 
+  const FRONT_MATTER_IDS = new Set([
+    'book-preamble', 'title-page', 'series', 'copyright', 'dedication',
+    'contents-page', 'original-contents', 'acknowledgements', 'gratitude', 'endorsements'
+  ]);
+  const FRONT_MATTER_TITLE_RE = /(?:إشادات|حقوق\s+النشر|حقوق\s+الطبع|إهداء|محتويات|المحتويات|فهرس|شكر\s+و|امتنان|التعريف\s+بالكتاب|رسالة\s+الناشر|مؤلفات\s+أخرى|بيانات\s+النشر|سلسلة\s+إدارة|كلمة\s+افتتاحية|الشخصيات|تعليقات\s+الصور|تمهيد\s+الكتاب|copyright|contents|acknowledg|dedication|praise|title\s*page)/i;
+  const REAL_START_TITLE_RE = /(?:^|\s)(?:مقدمة|المقدمة|تمهيد|الفصل\s*(?:الأول|الاول|1|١)|الجزء\s*(?:الأول|الاول|1|١)|introduction|preface|chapter\s*1|part\s*1)/i;
+
+  function isFrontMatterChapter(ch) {
+    if (!ch) return false;
+    const id = String(ch.id || '').trim().toLowerCase();
+    const title = String(ch.title || '').trim();
+    if (REAL_START_TITLE_RE.test(title) && !/تمهيد\s+الكتاب|تعليقات\s+الصور/.test(title)) return false;
+    if (FRONT_MATTER_IDS.has(id)) return true;
+    return FRONT_MATTER_TITLE_RE.test(title);
+  }
+
+  /**
+   * Skips leading administrative/front-matter sections (copyright, TOC, dedications,
+   * acknowledgements, publisher notes) so playback and reading begin directly at
+   * the Introduction or Chapter 1.
+   */
+  function filterFrontMatterChapters(chapters) {
+    if (!Array.isArray(chapters) || chapters.length <= 1) return chapters || [];
+    let startIdx = 0;
+    while (startIdx < chapters.length - 1 && isFrontMatterChapter(chapters[startIdx])) {
+      startIdx++;
+    }
+    return chapters.slice(startIdx);
+  }
+
   /**
    * Organizes an entire book's chapters into ordered audio parts where each
    * paragraph stays intact in a single continuous clip whenever it fits within maxChars.
@@ -843,6 +873,8 @@
     splitLongText,
     chunkParagraphs,
     buildChapterSegments,
+    isFrontMatterChapter,
+    filterFrontMatterChapters,
     sampleChapterText,
     buildChapterReflectionPayload,
     hashKey,
