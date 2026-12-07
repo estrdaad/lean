@@ -422,7 +422,16 @@ body[data-unified-audio="true"] .reader-column-stage { bottom:calc(118px + var(-
 body[data-unified-audio="true"] #reader-hud-bottom { bottom:var(--inline-audio-height,180px); }
 body[data-unified-audio="true"] .reading-sidebar { bottom:calc(118px + var(--inline-audio-height,180px)); }
 body[data-unified-audio="true"] .chapter-progress { bottom:calc(105px + var(--inline-audio-height,180px)); }
-#paragraph-listen { position:fixed; z-index:190; border:1px solid var(--border-subtle); border-radius:12px; padding:10px 18px; min-height:44px; background:var(--libby-teal); color:var(--bg-paper); box-shadow:0 6px 24px #12291d26; font:600 14px/1.6 var(--ui-font); }
+#paragraph-actions[hidden] { display:none!important; }
+#paragraph-actions { position:fixed; z-index:190; display:inline-flex; align-items:center; gap:2px; padding:4px; border:1px solid var(--border-subtle); border-radius:14px; background:var(--libby-teal); color:var(--bg-paper); box-shadow:0 6px 24px #12291d30; }
+#paragraph-actions button { display:inline-flex; align-items:center; justify-content:center; width:44px; height:44px; border:0; border-radius:10px; background:transparent; color:inherit; cursor:pointer; padding:0; }
+#paragraph-actions button:hover, #paragraph-actions button:focus-visible { background:color-mix(in srgb,var(--bg-paper) 16%,transparent); outline:none; }
+#paragraph-actions button + button { position:relative; }
+#paragraph-actions button + button::before { content:''; position:absolute; inset-inline-start:-1px; top:10px; bottom:10px; width:1px; background:color-mix(in srgb,var(--bg-paper) 28%,transparent); }
+#book-article .audio-unit-block { border-inline-start:2px solid color-mix(in srgb,var(--border-subtle) 85%,transparent); padding-inline-start:10px; transition:border-color .2s ease; }
+#book-article .audio-unit-block.is-audio-ready { border-inline-start-color:color-mix(in srgb,var(--libby-teal) 55%,transparent); }
+#book-article .audio-unit-start::before { content:attr(data-audio-unit-label); display:block; font:600 11px/1.5 var(--ui-font,system-ui,sans-serif); color:var(--text-muted,#6b7670); margin-bottom:6px; letter-spacing:0; text-indent:0; }
+#book-article .audio-unit-start.is-audio-ready::before { color:var(--libby-teal,#2B503C); }
 #book-article .is-spoken-block { background-color:color-mix(in srgb,var(--libby-teal) 10%,transparent); border-radius:4px; }
 @media(max-width:760px) {
   #audio-edition { padding:8px 14px max(10px,env(safe-area-inset-bottom)); }

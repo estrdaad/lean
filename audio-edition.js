@@ -166,7 +166,10 @@
       const current = state.chapterId === section.dataset.chapterId && state.part === part.index;
       if (current) button.setAttribute('aria-current', 'step'); else button.removeAttribute('aria-current');
       setText(button.querySelector('.ae-part-preview'), current ? (part.text || part.preview) : part.preview);
-      setText(button.querySelector('.ae-part-cache'), current ? 'المقطع الحالي' : '');
+      const mins = part.estimatedMinutes ? `~${part.estimatedMinutes.toLocaleString('ar-SA')} د` : '';
+      const words = part.wordCount ? `${part.wordCount.toLocaleString('ar-SA')} كلمة` : '';
+      const statusText = current ? 'يُقرأ الآن' : (part.cached ? 'محوّلة ✓' : 'لم تُحوّل بعد');
+      setText(button.querySelector('.ae-part-cache'), [words, mins, statusText].filter(Boolean).join(' · '));
     });
   }
   function renderChapters() {
@@ -323,7 +326,40 @@
     highlighted.forEach(el => el.classList.remove('is-spoken-block'));
     highlighted = []; highlightedSignature = null;
   }
+  let lastAnnotatedSignature = null;
+  function annotateAudioUnits(force = false) {
+    if (!voice) return;
+    const blocks = [...document.querySelectorAll('#book-article p,#book-article h1,#book-article h2,#book-article h3,#book-article h4,#book-article li')];
+    if (!blocks.length) return;
+    const chapters = voice.chapters || [];
+    const sig = chapters.map(ch => `${ch.id}:${ch.parts}:${ch.cached}`).join('|') + `|${blocks.length}`;
+    if (!force && sig === lastAnnotatedSignature) return;
+    lastAnnotatedSignature = sig;
+    blocks.forEach(el => {
+      el.classList.remove('audio-unit-block', 'audio-unit-start', 'is-audio-ready', 'is-audio-pending');
+      delete el.dataset.audioUnitId;
+      delete el.dataset.audioUnitLabel;
+    });
+    for (const ch of chapters) {
+      const parts = voice.getChapterParts(ch.id);
+      for (const part of parts) {
+        if (!part.blockIndexes?.length) continue;
+        const unitLabel = `${part.cached ? '●' : '○'} وحدة ${part.number.toLocaleString('ar-SA')} · ${part.wordCount.toLocaleString('ar-SA')} كلمة (~${part.estimatedMinutes.toLocaleString('ar-SA')} د) · ${part.cached ? 'محوّلة' : 'لم تُحوّل بعد'}`;
+        part.blockIndexes.forEach((bIdx, pos) => {
+          const el = blocks[bIdx];
+          if (!el) return;
+          el.classList.add('audio-unit-block', part.cached ? 'is-audio-ready' : 'is-audio-pending');
+          el.dataset.audioUnitId = part.id || `${ch.id}:${part.index}`;
+          if (pos === 0) {
+            el.classList.add('audio-unit-start');
+            el.dataset.audioUnitLabel = unitLabel;
+          }
+        });
+      }
+    }
+  }
   function highlightCurrent(state) {
+    annotateAudioUnits();
     if (screen.hidden) return;
     const signature = `${state.chapterId}:${state.part}:${state.startBlock}`;
     if (signature === highlightedSignature || !state.blockIndexes?.length) return;
@@ -342,31 +378,84 @@
     requestAnimationFrame(() => window.LibbyApp?.recalculatePagination());
   }
   new ResizeObserver(resizePlayer).observe(screen);
-  const listen = document.createElement('button'); listen.id = 'paragraph-listen'; listen.type = 'button';
-  listen.textContent = 'نقاش'; listen.hidden = true; document.body.append(listen);
+  const actionBar = document.createElement('div');
+  actionBar.id = 'paragraph-actions';
+  actionBar.setAttribute('role', 'toolbar');
+  actionBar.setAttribute('aria-label', 'خيارات المقطع المحدد');
+  actionBar.hidden = true;
+
+  const readBtn = document.createElement('button');
+  readBtn.id = 'paragraph-read';
+  readBtn.type = 'button';
+  readBtn.setAttribute('aria-label', 'قراءة');
+  readBtn.title = 'قراءة الوحدة الصوتية';
+  readBtn.innerHTML = window.ReaderIcons?.volume || window.ReaderIcons?.play || '▶';
+
+  const listen = document.createElement('button');
+  listen.id = 'paragraph-listen';
+  listen.type = 'button';
+  listen.setAttribute('aria-label', 'نقاش');
+  listen.title = 'نقاش حول هذا الجزء';
+  listen.innerHTML = window.ReaderIcons?.message || '💬';
+
+  actionBar.append(readBtn, listen);
+  document.body.append(actionBar);
+
   let chosenBlock = null;
   const article = document.getElementById('book-article');
+  function showActionBarAt(clientX, clientY, blockEl) {
+    const blocks = [...article.querySelectorAll('p,h1,h2,h3,h4,li')];
+    const idx = blocks.indexOf(blockEl);
+    if (idx < 0) return;
+    chosenBlock = idx;
+    const unit = voice?.findUnitForBlock?.(idx);
+    readBtn.title = unit
+      ? (unit.cached ? `قراءة الوحدة ${unit.partNumber} (محوّلة · ~${unit.estimatedMinutes} د)` : `قراءة الوحدة ${unit.partNumber} (~${unit.estimatedMinutes} د)`)
+      : 'قراءة الوحدة الصوتية';
+    actionBar.hidden = false;
+    actionBar.style.left = Math.max(12, Math.min(innerWidth - 124, clientX - 52)) + 'px';
+    actionBar.style.top = Math.max(72, Math.min(innerHeight - measuredHeight - 80, clientY + 12)) + 'px';
+  }
+  function handleTextSelection() {
+    const sel = window.getSelection?.();
+    if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+    const node = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
+    const block = node?.closest?.('p,h1,h2,h3,h4,li');
+    if (!block || !article.contains(block)) return;
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) return;
+    showActionBarAt(rect.left + rect.width / 2, rect.bottom, block);
+  }
   article.addEventListener('click', event => {
     if (event.target.closest('a,button,input,sup') || window.getSelection()?.toString().trim()) return;
     const block = event.target.closest('p,h1,h2,h3,h4,li');
     if (!block || !article.contains(block) || !block.textContent.trim()) return;
     event.stopPropagation();
-    chosenBlock = [...article.querySelectorAll('p,h1,h2,h3,h4,li')].indexOf(block);
     window.LibbyApp.toggleHud(true);
-    listen.hidden = false;
-    listen.style.left = Math.max(12, Math.min(innerWidth - 130, event.clientX - 50)) + 'px';
-    listen.style.top = Math.max(90, Math.min(innerHeight - measuredHeight - 100, event.clientY + 12)) + 'px';
+    showActionBarAt(event.clientX, event.clientY, block);
   }, true);
+  article.addEventListener('mouseup', () => setTimeout(handleTextSelection, 10));
+  article.addEventListener('touchend', () => setTimeout(handleTextSelection, 80), { passive: true });
+  readBtn.onclick = () => {
+    actionBar.hidden = true;
+    if (screen.hidden) open();
+    persist();
+    pendingBlock = null;
+    if (Number.isInteger(chosenBlock)) {
+      voice?.playFromBlock?.(chosenBlock);
+    }
+    render();
+  };
   listen.onclick = () => {
-    listen.hidden = true;
+    actionBar.hidden = true;
     if (screen.hidden) open();
     persist();
     voice?.discussAndSpeak?.('ادخل في الفكرة مباشرة دون أي مقدمة أو ترحيب: وضّح جوهر هذا الفصل والفقرة واربطها بحالة عملية أو مثال واقعي.', { blockIndex: chosenBlock, forceSpeak: true });
     render();
   };
-  document.addEventListener('click', event => { if (!article.contains(event.target) && event.target !== listen) listen.hidden = true; });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') listen.hidden = true; });
-  window.addEventListener('reader-progress-changed', () => { listen.hidden = true; });
+  document.addEventListener('click', event => { if (!article.contains(event.target) && !actionBar.contains(event.target)) actionBar.hidden = true; });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') actionBar.hidden = true; });
+  window.addEventListener('reader-progress-changed', () => { actionBar.hidden = true; });
   window.AudioEdition = { open, close, get isOpen() { return !screen.hidden; }, listenToBlock(index) { open(); pendingBlock = null; return voice.playFromBlock(index); }, playChapter(id) { open(); start(id); }, chapterEnded() { if (endOfChapter) { endOfChapter = false; $('sleep').value = '0'; return true; } return false; } };
   function initialize() {
     voice = window.ReaderVoice; book = window.BookLibrary.activeBook;
@@ -378,8 +467,9 @@
     $('title').textContent = book.title; $('author').textContent = book.author;
 
     document.getElementById('btn-voice-read')?.addEventListener('click', open);
-    window.addEventListener('reader-voice-state-changed', () => { if (!screen.hidden) render(); });
-    window.addEventListener('reader-opened', () => { if (screen.hidden) open(); });
+    window.addEventListener('reader-voice-state-changed', () => { annotateAudioUnits(true); if (!screen.hidden) render(); });
+    window.addEventListener('reader-opened', () => { annotateAudioUnits(true); if (screen.hidden) open(); });
+    annotateAudioUnits(true);
     const readerActive = document.getElementById('view-reader')?.classList.contains('active');
     if (readerActive || new URLSearchParams(location.search).get('edition') === 'audio') open();
   }

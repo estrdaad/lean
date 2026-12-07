@@ -518,3 +518,38 @@ test('2-5 minute audio clip packing respects paragraph and chapter boundaries an
     assert.ok(parts.some(p => p.text.includes(para.text)), `Paragraph ${para.blockIndex} was split across parts`);
   }
 });
+
+test('word-count audio unit system guarantees 2-5 min range (260-650 words) with zero overlapping blocks', () => {
+  const makeWordPara = (idx, wordTotal) => {
+    const words = Array.from({ length: wordTotal }, (_, w) => `كلمة${idx}_${w}`);
+    return { blockIndex: idx, text: words.join(' ') + '.' };
+  };
+  // 12 paragraphs of ~110 words each = 1320 words total (~10 minutes)
+  const paragraphs = Array.from({ length: 12 }, (_, i) => makeWordPara(i, 110));
+  const built = Core.buildChapterSegments(
+    [{ id: 'ch-words', title: 'فصل الكلمات', paragraphs }],
+    {
+      useWordUnits: true,
+      minWords: Core.LIMITS.AUDIO_CLIP_MIN_WORDS,
+      targetWords: Core.LIMITS.AUDIO_CLIP_TARGET_WORDS,
+      maxWords: Core.LIMITS.AUDIO_CLIP_MAX_WORDS,
+      respectParagraphBoundary: true,
+      efficientPacking: true
+    }
+  );
+  const units = built.chapters[0].parts;
+  assert.ok(units.length >= 2);
+  const seenBlocks = new Set();
+  units.forEach((unit, idx) => {
+    assert.ok(unit.wordCount <= Core.LIMITS.AUDIO_CLIP_MAX_WORDS, `Unit ${idx} exceeded 5 min word max: ${unit.wordCount}`);
+    if (idx < units.length - 1) {
+      assert.ok(unit.wordCount >= Core.LIMITS.AUDIO_CLIP_MIN_WORDS, `Unit ${idx} under 2 min word min: ${unit.wordCount}`);
+    }
+    assert.ok(unit.estimatedMinutes >= 0.5 && unit.estimatedMinutes <= 5.1);
+    for (const b of unit.blockIndexes) {
+      assert.equal(seenBlocks.has(b), false, `Block ${b} appeared in multiple audio units (overlap!)`);
+      seenBlocks.add(b);
+    }
+  });
+  assert.equal(seenBlocks.size, paragraphs.length, 'Every paragraph block must belong to exactly one canonical audio unit');
+});

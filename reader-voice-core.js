@@ -27,6 +27,10 @@
     AUDIO_CLIP_MIN_CHARS: 1600,        // ~2 minutes of Arabic narration
     AUDIO_CLIP_TARGET_CHARS: 2400,     // ~3 minutes target duration
     AUDIO_CLIP_MAX_CHARS: 3600,        // ~4.5–5 minutes upper bound
+    WORDS_PER_MINUTE: 130,             // Standard Arabic audiobook narration speed
+    AUDIO_CLIP_MIN_WORDS: 260,         // 2 minutes minimum per canonical audio unit
+    AUDIO_CLIP_TARGET_WORDS: 420,      // ~3.2 minutes target per canonical audio unit
+    AUDIO_CLIP_MAX_WORDS: 650,         // 5 minutes maximum per canonical audio unit
     TTS_SINGLE_REQUEST_MAX_CHARS: 2100 // Safe single-request cap for Worker & Google Cloud 5000-byte UTF-8 limit
   });
 
@@ -70,6 +74,46 @@
       || pool.find(v => v.id !== current.id && v.gender !== current.gender)
       || pool.find(v => v.id !== current.id);
     return opposite || pool[0];
+  }
+
+  function countWords(text) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return 0;
+    return trimmed.split(/\s+/).filter(Boolean).length;
+  }
+
+  /**
+   * Splits a single long paragraph at sentence boundaries without exceeding maxWords.
+   */
+  function splitLongTextByWords(text, maxWords = LIMITS.AUDIO_CLIP_MAX_WORDS) {
+    if (countWords(text) <= maxWords) return [text];
+    const parts = [];
+    const sentences = text.match(/[^.!؟؛\n]+[.!؟؛\n]*/g) || [text];
+    let buffer = '';
+    let bufferWords = 0;
+    for (const rawSentence of sentences) {
+      const sentence = rawSentence.trim();
+      if (!sentence) continue;
+      const sWords = countWords(sentence);
+      if (sWords > maxWords) {
+        if (buffer) { parts.push(buffer.trim()); buffer = ''; bufferWords = 0; }
+        const words = sentence.split(/\s+/).filter(Boolean);
+        for (let i = 0; i < words.length; i += maxWords) {
+          parts.push(words.slice(i, i + maxWords).join(' '));
+        }
+        continue;
+      }
+      if (buffer && bufferWords + sWords > maxWords) {
+        parts.push(buffer.trim());
+        buffer = sentence;
+        bufferWords = sWords;
+      } else {
+        buffer = buffer ? `${buffer} ${sentence}` : sentence;
+        bufferWords += sWords;
+      }
+    }
+    if (buffer) parts.push(buffer.trim());
+    return parts.filter(Boolean);
   }
 
   /**
@@ -500,6 +544,11 @@
    * paragraph stays intact in a single continuous clip whenever it fits within maxChars.
    */
   function buildChapterSegments(chapters, options = {}) {
+    const useWordUnits = Boolean(options.useWordUnits || options.minWords || options.targetWords || options.maxWords);
+    const minWords = Math.max(1, Math.floor(Number(options.minWords) || LIMITS.AUDIO_CLIP_MIN_WORDS));
+    const targetWords = Math.max(minWords, Math.floor(Number(options.targetWords) || LIMITS.AUDIO_CLIP_TARGET_WORDS));
+    const maxWords = Math.max(targetWords, Math.floor(Number(options.maxWords) || LIMITS.AUDIO_CLIP_MAX_WORDS));
+
     const targetChars = options.targetChars || LIMITS.GEMINI_TTS_TARGET_CHARS;
     const maxChars = Math.max(targetChars, options.maxChars || LIMITS.GEMINI_TTS_MAX_CHARS);
     const builtChapters = [];
@@ -510,7 +559,7 @@
     const minChars = Number.isFinite(Number(options.minChars)) && Number(options.minChars) > 0
       ? Math.min(targetChars, Math.floor(Number(options.minChars)))
       : Math.min(200, Math.floor(maxChars / 3));
-    const respectParagraphBoundary = Boolean(options.respectParagraphBoundary);
+    const respectParagraphBoundary = Boolean(options.respectParagraphBoundary || useWordUnits);
     const shortChapterMin = Math.min(200, Math.floor(maxChars / 3));
     const preserved = new Set(options.preserveChapterIds || []);
     const inputChapters = (chapters || []).map(ch => ({ ...ch, paragraphs: [...(ch.paragraphs || [])], mergedChapterIds: [...(ch.mergedChapterIds || [])] }));
@@ -557,30 +606,55 @@
         if (!text) continue;
         chapterParagraphs += 1;
 
-        // Keep each paragraph intact in one continuous audio clip unless it alone exceeds maxChars
-        const pieces = text.length <= maxChars ? [text] : splitLongText(text, maxChars);
+        // Keep each paragraph intact in one continuous audio unit unless it alone exceeds the cap
+        const pieces = useWordUnits
+          ? (countWords(text) <= maxWords ? [text] : splitLongTextByWords(text, maxWords))
+          : (text.length <= maxChars ? [text] : splitLongText(text, maxChars));
         for (const piece of pieces) {
+          const pieceWords = countWords(piece);
           if (!current) {
             current = {
               text: piece,
+              wordCount: pieceWords,
               blockIndexes: [...item.blockIndexes],
               paragraphCount: 1
             };
             continue;
           }
-          const combinedLen = current.text.length + 1 + piece.length;
-          const underMinimum = respectParagraphBoundary ? current.text.length < minChars : current.text.length < 160;
-          if (combinedLen <= targetChars || (underMinimum && combinedLen <= maxChars)) {
-            current.text += '\n' + piece;
-            for (const blockIndex of item.blockIndexes) if (!current.blockIndexes.includes(blockIndex)) current.blockIndexes.push(blockIndex);
-            current.paragraphCount += 1;
+          if (useWordUnits) {
+            const combinedWords = current.wordCount + pieceWords;
+            const shouldMerge = combinedWords <= targetWords || (current.wordCount < minWords && combinedWords <= maxWords);
+            if (shouldMerge) {
+              current.text += '\n' + piece;
+              current.wordCount = combinedWords;
+              for (const blockIndex of item.blockIndexes) if (!current.blockIndexes.includes(blockIndex)) current.blockIndexes.push(blockIndex);
+              current.paragraphCount += 1;
+            } else {
+              rawParts.push(current);
+              current = {
+                text: piece,
+                wordCount: pieceWords,
+                blockIndexes: [...item.blockIndexes],
+                paragraphCount: 1
+              };
+            }
           } else {
-            rawParts.push(current);
-            current = {
-              text: piece,
-              blockIndexes: [...item.blockIndexes],
-              paragraphCount: 1
-            };
+            const combinedLen = current.text.length + 1 + piece.length;
+            const underMinimum = respectParagraphBoundary ? current.text.length < minChars : current.text.length < 160;
+            if (combinedLen <= targetChars || (underMinimum && combinedLen <= maxChars)) {
+              current.text += '\n' + piece;
+              current.wordCount += pieceWords;
+              for (const blockIndex of item.blockIndexes) if (!current.blockIndexes.includes(blockIndex)) current.blockIndexes.push(blockIndex);
+              current.paragraphCount += 1;
+            } else {
+              rawParts.push(current);
+              current = {
+                text: piece,
+                wordCount: pieceWords,
+                blockIndexes: [...item.blockIndexes],
+                paragraphCount: 1
+              };
+            }
           }
         }
       }
@@ -588,12 +662,15 @@
       if (efficient) {
         // Repair short heads/tails without splitting paragraphs when respectParagraphBoundary is active.
         for (let i = 0; i < rawParts.length && rawParts.length > 1; i++) {
-          if (rawParts[i].text.length >= minChars) continue;
+          const isShort = useWordUnits ? rawParts[i].wordCount < minWords : rawParts[i].text.length < minChars;
+          if (!isShort) continue;
           const leftIndex = i < rawParts.length - 1 ? i : i - 1;
           const left = rawParts[leftIndex], right = rawParts[leftIndex + 1];
           const text = left.text + '\n' + right.text;
-          const metadata = { blockIndexes: [...new Set([...left.blockIndexes, ...right.blockIndexes])], paragraphCount: left.paragraphCount + right.paragraphCount };
-          if (text.length <= maxChars) {
+          const combinedWords = (left.wordCount || countWords(left.text)) + (right.wordCount || countWords(right.text));
+          const metadata = { blockIndexes: [...new Set([...left.blockIndexes, ...right.blockIndexes])], paragraphCount: left.paragraphCount + right.paragraphCount, wordCount: combinedWords };
+          const fitsMerged = useWordUnits ? combinedWords <= maxWords : text.length <= maxChars;
+          if (fitsMerged) {
             rawParts.splice(leftIndex, 2, { ...metadata, text });
             i = Math.max(-1, leftIndex - 1);
           } else if (!respectParagraphBoundary) {
@@ -607,7 +684,9 @@
               if (found !== undefined) { cut = found; break; }
             }
             if (/[\uD800-\uDBFF]/.test(text[cut - 1])) cut--;
-            rawParts.splice(leftIndex, 2, { ...metadata, text: text.slice(0, cut).trim() }, { ...metadata, text: text.slice(cut).trim() });
+            const leftText = text.slice(0, cut).trim();
+            const rightText = text.slice(cut).trim();
+            rawParts.splice(leftIndex, 2, { ...metadata, text: leftText, wordCount: countWords(leftText) }, { ...metadata, text: rightText, wordCount: countWords(rightText) });
           }
         }
       }
@@ -619,6 +698,8 @@
         chapterChars += p.text.length;
         totalChars += p.text.length;
         const firstLine = p.text.split('\n')[0] || p.text;
+        const wc = p.wordCount || countWords(p.text);
+        const estimatedMinutes = Math.max(0.5, Math.round((wc / LIMITS.WORDS_PER_MINUTE) * 10) / 10);
         return {
           id: `${chapterId}::part-${pIdx + 1}`,
           chapterId,
@@ -629,6 +710,8 @@
           partCount,
           globalIndex: globalIndex++,
           text: p.text,
+          wordCount: wc,
+          estimatedMinutes,
           preview: firstLine.length > 110 ? `${firstLine.slice(0, 110)}…` : firstLine,
           blockIndexes: p.blockIndexes,
           paragraphCount: p.paragraphCount
@@ -728,6 +811,8 @@
     GEMINI_MODELS,
     getChapterReader,
     getDiscussionReader,
+    countWords,
+    splitLongTextByWords,
     splitForSingleTtsRequest,
     utcMonthKey,
     utcDayKey,

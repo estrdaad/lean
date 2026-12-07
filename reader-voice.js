@@ -823,9 +823,10 @@
 
   function getActiveChunkOptions() {
     return {
-      minChars: Core.LIMITS.AUDIO_CLIP_MIN_CHARS,
-      targetChars: Core.LIMITS.AUDIO_CLIP_TARGET_CHARS,
-      maxChars: Core.LIMITS.AUDIO_CLIP_MAX_CHARS,
+      useWordUnits: true,
+      minWords: Core.LIMITS.AUDIO_CLIP_MIN_WORDS,
+      targetWords: Core.LIMITS.AUDIO_CLIP_TARGET_WORDS,
+      maxWords: Core.LIMITS.AUDIO_CLIP_MAX_WORDS,
       respectParagraphBoundary: true
     };
   }
@@ -848,7 +849,7 @@
   function buildActiveBookChapters(force = false) {
     const book = window.BookLibrary.activeBook || {};
     const chunkOpts = getActiveChunkOptions();
-    const sig = `${book.id || ''}|${settings.ttsEngine}|${chunkOpts.targetChars}|${chunkOpts.maxChars}|${article.childElementCount}`;
+    const sig = `${book.id || ''}|${settings.ttsEngine}|${chunkOpts.minWords}|${chunkOpts.targetWords}|${chunkOpts.maxWords}|${article.childElementCount}`;
     if (!force && bookStructure && bookStructureSignature === sig) {
       return bookStructure;
     }
@@ -1298,21 +1299,9 @@
     playback.chapterIndex = chapter.index;
     playback.chapterTitle = chapter.title;
     playback.chunks = chapter.parts.map(part => ({ ...part }));
+    // Always play the full canonical audio unit without slicing part.text so audio units never overlap.
     playback.startBlock = null;
     playback.startBlockPart = startPartIndex;
-    if (Number.isInteger(startBlock)) {
-      const block = [...article.querySelectorAll('p,h1,h2,h3,h4,li')][startBlock];
-      const part = playback.chunks[startPartIndex];
-      if (block && part?.blockIndexes.includes(startBlock)) {
-        const clean = Core.cleanTextForTTS(extractCleanBlockText(block)).text.trim();
-        const at = clean ? part.text.indexOf(clean.slice(0, 80)) : -1;
-        if (at >= 0) {
-          part.text = part.text.slice(at);
-          part.blockIndexes = part.blockIndexes.filter(index => index >= startBlock);
-          playback.startBlock = startBlock;
-        }
-      }
-    }
     playback.chunkIndex = Math.max(0, Math.min(chapter.parts.length - 1, startPartIndex));
     playback.lastBlockIndex = chapter.parts[chapter.parts.length - 1]?.blockIndexes?.slice(-1)[0] ?? -1;
     playback.pageNumber = app.state.currentPage;
@@ -2488,12 +2477,36 @@
   renderQuotaUI();
   await refreshCachedKeysAndChapters();
   window.ReaderVoice = {
+    findUnitForBlock(blockIndex) {
+      if (!Number.isInteger(blockIndex) || blockIndex < 0) return null;
+      const structure = buildActiveBookChapters();
+      for (const ch of structure.chapters) {
+        const idx = ch.parts.findIndex(part => part.blockIndexes.includes(blockIndex));
+        if (idx >= 0) {
+          const part = ch.parts[idx];
+          return {
+            chapterId: ch.id,
+            chapterTitle: ch.title,
+            reader: ch.reader || null,
+            partIndex: idx,
+            partNumber: idx + 1,
+            partCount: ch.parts.length,
+            wordCount: part.wordCount,
+            estimatedMinutes: part.estimatedMinutes,
+            blockIndexes: [...part.blockIndexes],
+            cached: isPartCachedLocally(part, ch.reader)
+          };
+        }
+      }
+      return null;
+    },
     playFromBlock(blockIndex) {
       if (!Number.isInteger(blockIndex) || blockIndex < 0) return false;
       const chapter = buildActiveBookChapters().chapters.find(ch => ch.parts.some(part => part.blockIndexes.includes(blockIndex)));
       if (!chapter) return false;
       const index = chapter.parts.findIndex(part => part.blockIndexes.includes(blockIndex));
-      playChapter(chapter.id, index, 0, blockIndex);
+      // Play the exact canonical audio unit containing blockIndex (no overlapping slices)
+      playChapter(chapter.id, index, 0);
       return true;
     },
     populateSettingsForm,
@@ -2512,7 +2525,7 @@
     },
     getChapterParts(chapterId) {
       const chapter = buildActiveBookChapters().chapters.find(ch => ch.id === chapterId || ch.mergedChapterIds?.includes(chapterId));
-      return chapter ? chapter.parts.map((part, index) => ({ index, number: index + 1, text: part.text, preview: part.text.replace(/\s+/g, ' ').trim().slice(0, 110), blockIndexes: [...part.blockIndexes], cached: isPartCachedLocally(part, chapter.reader) })) : [];
+      return chapter ? chapter.parts.map((part, index) => ({ index, number: index + 1, id: part.id, text: part.text, wordCount: part.wordCount || Core.countWords(part.text), estimatedMinutes: part.estimatedMinutes || Math.max(0.5, Math.round(((part.wordCount || Core.countWords(part.text)) / Core.LIMITS.WORDS_PER_MINUTE) * 10) / 10), preview: part.text.replace(/\s+/g, ' ').trim().slice(0, 110), blockIndexes: [...part.blockIndexes], cached: isPartCachedLocally(part, chapter.reader) })) : [];
     },
     getChapterReader(chapterId) {
       const chapter = buildActiveBookChapters().chapters.find(ch => ch.id === chapterId || ch.mergedChapterIds?.includes(chapterId));
