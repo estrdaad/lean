@@ -1341,10 +1341,20 @@
     }
     const signal = prefetchAbort.signal;
 
+    const nextTexts = [];
     for (let offset = 1; offset <= aheadCount; offset++) {
       const nextIdx = playback.chunkIndex + offset;
-      if (nextIdx >= playback.chunks.length) break;
-      const nextText = playback.chunks[nextIdx].text;
+      if (nextIdx < playback.chunks.length) {
+        nextTexts.push(playback.chunks[nextIdx].text);
+      } else if (playback.mode === 'chapter' && settings.autoNextChapter && offset === 1) {
+        const structure = buildActiveBookChapters();
+        const chIdx = structure.chapters.findIndex(c => c.id === playback.chapterId);
+        const nextChapter = chIdx >= 0 ? structure.chapters[chIdx + 1] : null;
+        if (nextChapter?.parts?.[0]?.text) nextTexts.push(nextChapter.parts[0].text);
+      }
+    }
+
+    for (const nextText of nextTexts) {
       const key = makePrefetchKey(nextText);
       if (prefetchMap.has(key)) continue;
 
@@ -1414,10 +1424,9 @@
       renderBatchProgressUI();
       renderChaptersList();
 
-      // Keep 2 upcoming clips prepared in cloud storage & local cache only after 3 consecutive clips within 10 min
-      if (prefetchGate.isUnlocked()) {
-        prefetchUpcomingChunks(PREFETCH_AHEAD);
-      }
+      // Immediately prepare the next clip as soon as the current clip starts playing
+      // (1 clip ahead right away, expanding to PREFETCH_AHEAD once continuous listening is confirmed).
+      prefetchUpcomingChunks(prefetchGate.isUnlocked() ? PREFETCH_AHEAD : 1);
       refreshRemoteStatus();
       await playBlobReliably(result.blob, generation);
       if (!playback.isPlaying || generation !== playbackGeneration) return;
