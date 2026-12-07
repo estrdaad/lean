@@ -1,3 +1,5 @@
+import { googleBillingMonthKey } from './audio-quota.mjs';
+export { AudioQuota } from './audio-quota.mjs';
 /**
  * Zero-cost Cloudflare Worker proxy for:
  *  - POST /tts     -> Google Cloud Text-to-Speech (Chirp 3: HD, ar-XA)
@@ -7,6 +9,7 @@
  * caches MP3 responses on Cloudflare Edge Cache, and locks down CORS origins.
  */
 
+const WAVENET_MONTHLY_CAP = 3600000;
 const SAFE_MONTHLY_CHARS = 900000; // < 1,000,000 Chirp 3 HD free monthly tier
 const SAFE_DAILY_CHARS = 30000;
 const SAFE_GEMINI_DAILY_REQ = 20;
@@ -134,9 +137,7 @@ async function sha256Hex(str) {
 
 export async function handleTts(request, env, cors) {
   if (!env.GOOGLE_TTS_API_KEY) {
-    if (env.GEMINI_API_KEY) {
-      return handleGeminiTts(request, env, cors);
-    }
+    // Never switch to a potentially billable Gemini model implicitly.
     return jsonResp({ error: 'GOOGLE_TTS_API_KEY secret is not configured.' }, 503, cors);
   }
   let body;
@@ -146,12 +147,15 @@ export async function handleTts(request, env, cors) {
   if (!text || text.length > MAX_GEMINI_TTS_TEXT_CHARS) {
     return jsonResp({ error: `Text must be 1..${MAX_GEMINI_TTS_TEXT_CHARS} characters.` }, 400, cors);
   }
-  const voice = ALLOWED_VOICES.has(body.voice) ? body.voice : 'ar-XA-Chirp3-HD-Charon';
+  const isWaveNet = body.engine === 'wavenet';
+  const engine = isWaveNet ? 'wavenet' : 'chirp3';
+  const waveVoices = ['ar-XA-Wavenet-A', 'ar-XA-Wavenet-B', 'ar-XA-Wavenet-C', 'ar-XA-Wavenet-D'];
+  const voice = isWaveNet ? (waveVoices.includes(body.voice) ? body.voice : waveVoices[1]) : (ALLOWED_VOICES.has(body.voice) ? body.voice : 'ar-XA-Chirp3-HD-Charon');
   const speakingRate = Math.min(1.6, Math.max(0.75, Number(body.speakingRate) || 1.0));
 
   // Check Cloudflare Edge Cache first, then persistent KV audio cache (0 characters spent on hit!)
   const cacheKeyHash = await sha256Hex(`${voice}|${speakingRate.toFixed(2)}|${text}`);
-  const kvAudioKey = `audio:chirp3:${cacheKeyHash}`;
+  const kvAudioKey = `audio:${engine}:${cacheKeyHash}`;
   const cacheUrl = new Request(`https://tts-cache.local/${cacheKeyHash}.mp3`);
   const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
   if (edgeCache) {
@@ -172,7 +176,7 @@ export async function handleTts(request, env, cors) {
         'content-type': kvCached.metadata?.contentType || 'audio/mpeg',
         'cache-control': 'public, max-age=2592000',
         'x-cache': 'HIT-KV',
-        'x-tts-engine': 'chirp3',
+        'x-tts-engine': engine,
         ...cors
       }
     });
@@ -183,18 +187,29 @@ export async function handleTts(request, env, cors) {
   }
 
   // Enforce hard $0.00/month limits BEFORE calling Google
-  const monthKey = `tts:m:${utcMonthKey()}`;
-  const dayKey = `tts:d:${utcDayKey()}`;
-  const monthlyCap = Math.min(SAFE_MONTHLY_CHARS, Number(env.CHIRP_MONTHLY_CAP) || SAFE_MONTHLY_CHARS);
+  const monthKey = `${isWaveNet ? 'wavenet' : 'tts'}:m:${googleBillingMonthKey()}`;
+  const dayKey = `${isWaveNet ? 'wavenet' : 'tts'}:d:${utcDayKey()}`;
+  const monthlyCap = isWaveNet ? Math.min(WAVENET_MONTHLY_CAP, Number(env.WAVENET_MONTHLY_CAP) || WAVENET_MONTHLY_CAP) : Math.min(SAFE_MONTHLY_CHARS, Number(env.CHIRP_MONTHLY_CAP) || SAFE_MONTHLY_CHARS);
   const dailyCap = Math.min(monthlyCap, Number(env.CHIRP_DAILY_CAP) || SAFE_DAILY_CHARS);
 
   const [usedMonth, usedDay] = await Promise.all([getCounter(env, monthKey), getCounter(env, dayKey)]);
   if (usedMonth + text.length > monthlyCap) {
-    return jsonResp({ error: 'Monthly zero-cost Chirp 3 HD cap reached.', remainingMonthly: Math.max(0, monthlyCap - usedMonth) }, 429, cors);
+    return jsonResp({ error: `Monthly zero-cost ${engine} cap reached.`, remainingMonthly: Math.max(0, monthlyCap - usedMonth) }, 429, cors);
   }
   if (env.AUDIO_DAILY_LIMIT_DISABLED !== 'true' && body.bypassDailyCap !== true && usedDay + text.length > dailyCap) {
     return jsonResp({ error: 'Daily zero-cost Chirp 3 HD cap reached.', remainingDaily: Math.max(0, dailyCap - usedDay) }, 429, cors);
   }
+
+  // Reserve BEFORE synthesis, atomically across devices/isolates. Failed requests
+  // retain their reservation: uncertain provider usage must never be undercounted.
+  if (!env.AUDIO_QUOTA) return jsonResp({ error: 'Audio quota protection unavailable; synthesis blocked.' }, 503, cors);
+  let reservation;
+  try {
+    reservation = await env.AUDIO_QUOTA.get(env.AUDIO_QUOTA.idFromName('google-tts')).fetch('https://quota/reserve', {
+      method: 'POST', body: JSON.stringify({ engine, chars: text.length, month: googleBillingMonthKey(), seed: usedMonth, cap: monthlyCap })
+    });
+  } catch { return jsonResp({ error: 'Audio quota protection unavailable; synthesis blocked.' }, 503, cors); }
+  if (!reservation.ok) return jsonResp({ error: `Monthly zero-cost ${engine} cap reached or quota unavailable.` }, reservation.status, cors);
 
   const upstream = await fetch(
     `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(env.GOOGLE_TTS_API_KEY)}`,
@@ -224,7 +239,7 @@ export async function handleTts(request, env, cors) {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
 
-  await putKvCachedAudio(env, kvAudioKey, bytes, { contentType: 'audio/mpeg', engine: 'chirp3' });
+  await putKvCachedAudio(env, kvAudioKey, bytes, { contentType: 'audio/mpeg', engine });
 
   const audioResp = new Response(bytes, {
     status: 200,
@@ -232,7 +247,7 @@ export async function handleTts(request, env, cors) {
       'content-type': 'audio/mpeg',
       'cache-control': 'public, max-age=2592000',
       'x-cache': 'MISS',
-      'x-tts-engine': 'chirp3',
+      'x-tts-engine': engine,
       ...cors
     }
   });
@@ -457,13 +472,14 @@ export async function handleGeminiTts(request, env, cors) {
 async function handleAudioCacheStatus(request, env, cors) {
   let body;
   try { body = await request.json(); } catch { return jsonResp({ error: 'Invalid JSON' }, 400, cors); }
-  if (!Array.isArray(body.hashes) || body.hashes.length > 24 || body.hashes.some(item => !/^[a-f0-9]{64}$/.test(item?.chirp || '') || !/^[a-f0-9]{64}$/.test(item?.gemini || ''))) {
+  if (!Array.isArray(body.hashes) || body.hashes.length > 24 || body.hashes.some(item => !/^[a-f0-9]{64}$/.test(item?.chirp || '') || !/^[a-f0-9]{64}$/.test(item?.gemini || '') || (item?.wavenet !== undefined && !/^[a-f0-9]{64}$/.test(item.wavenet)))) {
     return jsonResp({ error: 'Expected up to 24 pairs of SHA-256 audio keys.' }, 400, cors);
   }
   const kv = getAudioKv(env);
   if (!kv || typeof kv.list !== 'function') return jsonResp({ available: false, cached: [] }, 200, cors);
   const cached = await Promise.all(body.hashes.map(async hashes => {
     const keys = [`audio:chirp3:${hashes.chirp}`, `audio:gemini-tts:${hashes.gemini}`];
+    if (hashes.wavenet) keys.push(`audio:wavenet:${hashes.wavenet}`);
     const entries = await Promise.all(keys.map(prefix => kv.list({ prefix, limit: 1 })));
     return entries.some((entry, index) => entry.keys?.some(key => key.name === keys[index]));
   }));
@@ -481,12 +497,20 @@ export default {
     if (request.method === 'POST' && url.pathname === '/discuss') return handleDiscuss(request, env, cors);
     if (request.method === 'GET' && url.pathname === '/status') {
       const [usedMonth, usedDay, usedGemini, usedGeminiTts] = await Promise.all([
-        getCounter(env, `tts:m:${utcMonthKey()}`),
+        getCounter(env, `tts:m:${googleBillingMonthKey()}`),
         getCounter(env, `tts:d:${utcDayKey()}`),
         getCounter(env, `gemini:d:${utcDayKey()}`),
         getCounter(env, `gemini_tts:d:${utcDayKey()}`)
       ]);
+      let protectedUsage = null;
+      if (env.AUDIO_QUOTA) {
+        try {
+          const res = await env.AUDIO_QUOTA.get(env.AUDIO_QUOTA.idFromName('google-tts')).fetch(`https://quota/status?month=${googleBillingMonthKey()}`);
+          if (res.ok) protectedUsage = await res.json();
+        } catch { /* Status remains readable; generation fails closed. */ }
+      }
       return jsonResp({
+        quotaProtectionReady: Boolean(protectedUsage),
         status: 'ok',
         kvPersistent: Boolean(env.QUOTA_KV),
         audioCachePersistent: Boolean(getAudioKv(env)),
@@ -496,7 +520,9 @@ export default {
           gemini: Boolean(env.GEMINI_API_KEY)
         },
         usage: {
-          chirpMonthlyChars: usedMonth,
+          chirpMonthlyChars: Math.max(usedMonth, protectedUsage?.chirp3 || 0),
+          wavenetMonthlyChars: protectedUsage?.wavenet || 0,
+          wavenetMonthlyCap: Math.min(WAVENET_MONTHLY_CAP, Number(env.WAVENET_MONTHLY_CAP) || WAVENET_MONTHLY_CAP),
           chirpMonthlyCap: Math.min(SAFE_MONTHLY_CHARS, Number(env.CHIRP_MONTHLY_CAP) || SAFE_MONTHLY_CHARS),
           chirpDailyChars: usedDay,
           chirpDailyCap: env.AUDIO_DAILY_LIMIT_DISABLED === 'true' ? null : Number(env.CHIRP_DAILY_CAP) || SAFE_DAILY_CHARS,

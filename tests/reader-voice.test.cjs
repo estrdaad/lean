@@ -169,7 +169,7 @@ test('voice-bridge worker falls back across Gemini TTS models on 429 and returns
     }), { status: 200, headers: { 'content-type': 'application/json' } });
   };
   try {
-    const req = new Request('https://worker.test/tts', {
+    const req = new Request('https://worker.test/tts-gemini', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'https://estrdaad.github.io' },
       body: JSON.stringify({ text: 'اختبار الصوت' })

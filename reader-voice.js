@@ -31,8 +31,9 @@
       proxyUrl: 'https://goog-voice-bridge.estrdaad-reader.workers.dev', // Live Cloudflare Worker proxy
       googleTtsApiKey: '',                // Optional direct Google Cloud TTS API key (restricted)
       geminiApiKey: '',                   // Optional direct Google AI Studio Free Tier key
-      ttsEngine: 'auto',                  // 'auto' (Chirp 3 -> Gemini TTS) | 'chirp3' | 'gemini-tts'
+      ttsEngine: 'auto',                  // 'auto' (Chirp 3 -> WaveNet) | 'chirp3' | 'wavenet' | 'gemini-tts'
       chirpVoice: Core.CHIRP3_VOICES[0].id,
+      wavenetVoice: 'ar-XA-Wavenet-B',
       geminiModel: Core.GEMINI_MODELS[0].id,
       speakingRate: 1.0,
       chirpMonthlyCap: Core.LIMITS.CHIRP3_SAFE_MONTHLY_CAP,
@@ -537,20 +538,22 @@
   }
 
   async function synthesizeChirp3(text, signal, opts = {}) {
-    const voice = settings.chirpVoice || Core.CHIRP3_VOICES[0].id;
+    const isWaveNet = opts.engine === 'wavenet';
+    const engine = isWaveNet ? 'wavenet' : 'chirp3';
+    const voice = isWaveNet ? (settings.wavenetVoice || 'ar-XA-Wavenet-B') : (settings.chirpVoice || Core.CHIRP3_VOICES[0].id);
     const rate = Number(settings.speakingRate) || 1.0;
-    const cacheKey = Core.makeAudioCacheKey('chirp3-v3', voice, rate, text);
+    const cacheKey = Core.makeAudioCacheKey(isWaveNet ? 'wavenet-v1' : 'chirp3-v3', voice, rate, text);
 
     const cached = await cacheGetAudio(cacheKey);
     if (cached) {
       persistQuota(tracker.recordChirpCacheHit(text.length));
       renderQuotaUI();
-      return { blob: cached, source: 'cache', engine: 'chirp3' };
+      return { blob: cached, source: 'cache', engine };
     }
 
     const bypassDaily = true; // Audio has no application daily limit; monthly guard remains.
     const check = tracker.canSpendChirp(text.length, Date.now(), !bypassDaily);
-    if (!check.allowed) {
+    if (!isWaveNet && !check.allowed) {
       const err = new Error(
         check.reason === 'monthly_cap'
           ? 'تم بلوغ الحد الشهري الآمن لـ Chirp 3 HD.'
@@ -562,6 +565,7 @@
 
     const proxyBase = (settings.proxyUrl || '').trim().replace(/\/+$/, '');
     const apiKey = (settings.googleTtsApiKey || '').trim();
+    if (!proxyBase) throw new Error('يلزم الوسيط لحماية الحصة الشهرية ومنع تجاوزها.');
     if (!proxyBase && !apiKey) {
       const err = new Error('لم يتم إدخال مفتاح Google Cloud TTS أو رابط الوسيط بعد.');
       err.code = 'NO_CREDENTIALS';
@@ -573,7 +577,7 @@
       response = await fetchVoice(`${proxyBase}/tts`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, voice, speakingRate: rate, bypassDailyCap: bypassDaily }),
+        body: JSON.stringify({ text, voice, engine, speakingRate: rate, bypassDailyCap: bypassDaily }),
         signal
       });
     } else {
@@ -594,7 +598,7 @@
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
-      throw formatTtsError('Chirp 3 HD', response.status, errText, response.headers.get('x-tts-engine'));
+      throw formatTtsError(isWaveNet ? 'WaveNet' : 'Chirp 3 HD', response.status, errText, response.headers.get('x-tts-engine'));
     }
 
     const contentType = response.headers.get('content-type') || '';
@@ -607,7 +611,7 @@
       blob = base64ToAudioBlob(data.audioContent, 'audio/mpeg');
     }
 
-    const servedEngine = response.headers.get('x-tts-engine') === 'gemini-tts' ? 'gemini-tts' : 'chirp3';
+    const servedEngine = response.headers.get('x-tts-engine') || engine;
     const cacheHeader = (response.headers.get('x-cache') || '').toUpperCase();
     const fromCloudCache = cacheHeader.startsWith('HIT');
     if (servedEngine === 'chirp3') {
@@ -698,11 +702,12 @@
     const mode = settings.ttsEngine || 'auto';
     if (mode === 'gemini-tts') return synthesizeGeminiTts(text, signal, opts);
     if (mode === 'chirp3') return synthesizeChirp3(text, signal, opts);
+    if (mode === 'wavenet') return synthesizeChirp3(text, signal, { ...opts, engine: 'wavenet' });
     try {
       return await synthesizeChirp3(text, signal, opts);
     } catch (err) {
       if (err.name === 'AbortError' || err.alreadyTriedGemini || err.code === 'TIMEOUT') throw err;
-      return synthesizeGeminiTts(text, signal, opts);
+      return synthesizeChirp3(text, signal, { ...opts, engine: 'wavenet' });
     }
   }
 
@@ -732,7 +737,8 @@
     const chirpKey = Core.makeAudioCacheKey('chirp3-v3', voice, rate, part.text);
     const geminiVoice = voice.replace(/^ar-XA-Chirp3-HD-/, '');
     const geminiKey = Core.makeAudioCacheKey('gemini-tts-v3', geminiVoice, 1.0, part.text);
-    return cachedAudioKeys.has(chirpKey) || cachedAudioKeys.has(geminiKey);
+    const waveKey = Core.makeAudioCacheKey('wavenet-v1', settings.wavenetVoice || 'ar-XA-Wavenet-B', rate, part.text);
+    return cachedAudioKeys.has(chirpKey) || cachedAudioKeys.has(geminiKey) || cachedAudioKeys.has(waveKey);
   }
 
   function buildActiveBookChapters(force = false) {
@@ -821,7 +827,7 @@
               const hash = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(byte => byte.toString(16).padStart(2, '0')).join('');
               const voice = settings.chirpVoice;
               const rate = Math.min(1.6, Math.max(.75, Number(settings.speakingRate) || 1)).toFixed(2);
-              return { chirp: await hash(`${voice}|${rate}|${item.part.text}`), gemini: await hash(`gemini-tts-v3|${voice.replace(/^ar-XA-Chirp3-HD-/, '')}|${item.part.text}`) };
+              return { wavenet: await hash(`${settings.wavenetVoice || 'ar-XA-Wavenet-B'}|${rate}|${item.part.text}`), chirp: await hash(`${voice}|${rate}|${item.part.text}`), gemini: await hash(`gemini-tts-v3|${voice.replace(/^ar-XA-Chirp3-HD-/, '')}|${item.part.text}`) };
             })) }) }, 10000);
             if (!response.ok) throw new Error('Cache inspection unavailable');
             const result = await response.json();
@@ -1754,7 +1760,7 @@
             <input id="vai-set-proxy" type="url" dir="ltr" placeholder="https://goog-voice-bridge.your-subdomain.workers.dev">
           </div>
           <div class="vai-field">
-            <label for="vai-set-tts-key">مفتاح Google Cloud TTS (للقراءة بـ Chirp 3 HD)</label>
+            <label for="vai-set-tts-key">مفتاح Google Cloud TTS (Chirp 3 HD وWaveNet)</label>
             <input id="vai-set-tts-key" type="password" dir="ltr" placeholder="AIza... (اختياري عند استخدام الوسيط)">
           </div>
           <div class="vai-field">
@@ -1764,14 +1770,24 @@
           <div class="vai-field">
             <label for="vai-set-engine">محرك القراءة الصوتية</label>
             <select id="vai-set-engine">
-              <option value="auto">تلقائي: Chirp 3 HD ← Gemini TTS</option>
+              <option value="auto">تلقائي: Chirp 3 HD ثم WaveNet (يتوقف عند نفاد الحصتين)</option>
               <option value="chirp3">Google Cloud Chirp 3: HD فقط</option>
-              <option value="gemini-tts">Gemini 3.8 Flash-Lite TTS</option>
+              <option value="wavenet">Google Cloud WaveNet فقط</option>
+              <option value="gemini-tts">Gemini TTS (قد يكون مدفوعًا)</option>
             </select>
           </div>
           <div class="vai-field">
             <label for="vai-set-voice">صوت القراءة العربية (Chirp 3: HD)</label>
             <select id="vai-set-voice">${Core.CHIRP3_VOICES.map(v => `<option value="${v.id}">${v.label}</option>`).join('')}</select>
+          </div>
+          <div class="vai-field">
+            <label for="vai-set-wavenet-voice">صوت WaveNet العربي</label>
+            <select id="vai-set-wavenet-voice">
+              <option value="ar-XA-Wavenet-A">A — نسائي</option>
+              <option value="ar-XA-Wavenet-B">B — رجالي</option>
+              <option value="ar-XA-Wavenet-C">C — رجالي</option>
+              <option value="ar-XA-Wavenet-D">D — نسائي</option>
+            </select>
           </div>
           <div class="vai-field">
             <label for="vai-set-model">نموذج المناقشة (Gemini)</label>
@@ -2107,8 +2123,7 @@
     const fmt = n => Number(n || 0).toLocaleString('en-US');
     const bypassed = Boolean(settings.bypassDailyCap);
     const remoteUsage = remoteStatus?.usage;
-    const usingGeminiTts = settings.ttsEngine === 'gemini-tts' ||
-      (remoteStatus?.secretsConfigured && !remoteStatus.secretsConfigured.googleTts);
+    const usingGeminiTts = settings.ttsEngine === 'gemini-tts';
 
     if (usingGeminiTts && remoteUsage) {
       const used = Number(remoteUsage.geminiTtsDailyRequests) || 0;
@@ -2128,7 +2143,7 @@
       const capD = remoteUsage ? Number(remoteUsage.chirpDailyCap) : snap.safeDailyCap;
       const pct = Math.min(100, Math.round((usedM / Math.max(1, capM)) * 100));
       const dailyLabel = remoteStatus?.audioDailyLimitEnabled === false || bypassed ? `${fmt(usedD)} — مفتوح` : `${fmt(usedD)} / ${fmt(capD)}`;
-      elChirpQuotaText.textContent = `Chirp 3 HD الشهري: ${fmt(usedM)} / ${fmt(capM)} حرف (اليوم: ${dailyLabel})`;
+      elChirpQuotaText.textContent = `Chirp 3 HD: ${fmt(usedM)} / ${fmt(capM)} حرف شهريًا — WaveNet: ${fmt(remoteUsage?.wavenetMonthlyChars)} / ${fmt(remoteUsage?.wavenetMonthlyCap || 3600000)} حرف شهريًا`;
       elCacheSavedText.textContent = `تم توفير: ${fmt(snap.chirpSavedCacheChars + snap.chirpSavedCleanChars)} حرف`;
       elChirpBar.style.width = `${pct}%`;
     }
@@ -2210,6 +2225,7 @@
     document.querySelector('#vai-set-tts-key').value = settings.googleTtsApiKey || '';
     document.querySelector('#vai-set-gemini-key').value = settings.geminiApiKey || '';
     document.querySelector('#vai-set-engine').value = settings.ttsEngine || 'auto';
+    document.querySelector('#vai-set-wavenet-voice').value = settings.wavenetVoice || 'ar-XA-Wavenet-B';
     document.querySelector('#vai-set-voice').value = settings.chirpVoice;
     document.querySelector('#vai-set-model').value = settings.geminiModel;
     document.querySelector('#vai-set-rate').value = settings.speakingRate;
@@ -2295,6 +2311,7 @@
       googleTtsApiKey: document.querySelector('#vai-set-tts-key').value.trim(),
       geminiApiKey: document.querySelector('#vai-set-gemini-key').value.trim(),
       ttsEngine: document.querySelector('#vai-set-engine').value,
+      wavenetVoice: document.querySelector('#vai-set-wavenet-voice').value,
       chirpVoice: document.querySelector('#vai-set-voice').value,
       geminiModel: document.querySelector('#vai-set-model').value,
       speakingRate: Number(document.querySelector('#vai-set-rate').value) || 1,
@@ -2360,7 +2377,7 @@
       const usage = remoteStatus?.usage;
       const now = new Date();
       const dailyReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
-      const monthlyReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+      const monthlyReset = new Date(Date.UTC(new Date(now.getTime() - 8 * 3600000).getUTCFullYear(), new Date(now.getTime() - 8 * 3600000).getUTCMonth() + 1, 1, 8));
       return { usage: usage || null, local, updatedAt: remoteStatusAt, stale: remoteStatusError || !remoteStatusAt || Date.now() - remoteStatusAt > 120000,
         persistent: remoteStatus?.kvPersistent === true, configured: remoteStatus?.secretsConfigured || null,
         audioDailyLimitEnabled: remoteStatus?.audioDailyLimitEnabled !== false, bypassDaily: true, dailyReset: dailyReset.toISOString(), monthlyReset: monthlyReset.toISOString(),

@@ -6,11 +6,14 @@
   "vars": {
     "ALLOWED_ORIGINS": "https://estrdaad.github.io,http://localhost:8087,http://127.0.0.1:8087",
     "CHIRP_MONTHLY_CAP": "900000",
+    "WAVENET_MONTHLY_CAP": "3600000",
     "AUDIO_DAILY_LIMIT_DISABLED": "true",
     "CHIRP_DAILY_CAP": "30000",
     "GEMINI_DAILY_CAP": "20",
     "GEMINI_TTS_DAILY_CAP": "30"
   },
+  "durable_objects": { "bindings": [{ "name": "AUDIO_QUOTA", "class_name": "AudioQuota" }] },
+  "migrations": [{ "tag": "audio-quota-v1", "new_sqlite_classes": ["AudioQuota"] }],
   "kv_namespaces": [
     {
       "binding": "QUOTA_KV",

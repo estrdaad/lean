@@ -1,0 +1,34 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const vm=require('node:vm');
+const fs=require('node:fs');
+const source=fs.readFileSync(require.resolve('../integrations.js'),'utf8');
+const status={status:'ok',quotaProtectionReady:true,secretsConfigured:{googleTts:true,gemini:true},kvPersistent:true,audioCachePersistent:true,usage:{chirpMonthlyChars:27,chirpMonthlyCap:900000,wavenetMonthlyChars:27,wavenetMonthlyCap:3600000,geminiDailyRequests:1,geminiTtsDailyRequests:0}};
+async function run(fetch,saved=null){
+ const elements=new Map();
+ const get=id=>{if(!elements.has(id))elements.set(id,{textContent:id.endsWith('-remaining')?'—':'',dataset:{},addEventListener(){}});return elements.get(id);};
+ const stored=new Map(saved?[['reader-integrations-status-v1',JSON.stringify(saved)]]:[]);
+ vm.runInNewContext(source,{document:{getElementById:get},localStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v)},navigator:{},indexedDB:{},fetch,AbortController,setTimeout:()=>1,clearTimeout(){},Intl,Date,Number,JSON,Math});
+ await new Promise(resolve=>setImmediate(resolve));return {get,stored};
+}
+test('integration page shows live reservations as gateway scope and persists a timestamp',async()=>{
+ const {get,stored}=await run(async()=>({ok:true,json:async()=>status}));
+ assert.match(get('freshness').textContent,/طلبات الوسيط فقط/);
+ assert.match(get('protection').textContent,/فعّال/);
+ assert.notEqual(get('wave-remaining').textContent,'—');
+ assert.equal(get('wave-progress').hidden,false);
+ assert.ok(JSON.parse(stored.get('reader-integrations-status-v1')).observedAt);
+});
+test('unavailable status with no snapshot leaves remaining allowance unknown, never zero',async()=>{
+ const {get}=await run(async()=>{throw Error('Offline');});
+ assert.equal(get('chirp-remaining').textContent,'—');
+ assert.equal(get('wave-remaining').textContent,'—');
+ assert.equal(get('freshness').dataset.state,'error');
+ assert.match(get('freshness').textContent,/لا تعني صفرًا/);
+});
+test('offline integration page marks previous readings stale and never asserts active protection',async()=>{
+ const {get}=await run(async()=>{throw Error('Offline');},{data:status,observedAt:Date.now()-3600000});
+ assert.equal(get('freshness').dataset.state,'stale');
+ assert.match(get('protection').textContent,/غير مؤكدة/);
+ assert.match(get('storage-status').textContent,/آخر رصد/);
+});
