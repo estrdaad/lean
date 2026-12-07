@@ -1631,7 +1631,8 @@
       }
 
       const data = await response.json();
-      const reply = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim();
+      const rawReply = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim();
+      const reply = (Core.stripDiscussionFraming ? Core.stripDiscussionFraming(rawReply) : rawReply) || rawReply;
       if (!reply) throw new Error('لم يرجع رد نصي من Gemini.');
 
       persistQuota(tracker.recordGeminiSpend(Date.now()));
@@ -1719,11 +1720,6 @@
     const cleanFull = Core.cleanReplyForSpeech(text);
     if (!cleanFull) { replyLoading = false; notifyVoiceState(); return; }
     lastReplyText = text;
-    const singleClipCap = settings.engine === 'chirp3' ? 1400 : Core.LIMITS.GEMINI_TTS_MAX_CHARS;
-    const { chunks } = cleanFull.length <= singleClipCap
-      ? { chunks: [{ blockIndex: 0, text: cleanFull }] }
-      : Core.chunkParagraphs([{ blockIndex: 0, text: cleanFull }], { targetChars: singleClipCap, maxChars: singleClipCap });
-    if (!chunks.length) { replyLoading = false; notifyVoiceState(); return; }
 
     replyPlaybackActive = true;
     replyLoading = true;
@@ -1737,25 +1733,13 @@
     const discussionReader = Core.getDiscussionReader(chapterVoiceId);
     const discussionVoiceOpts = { voice: discussionReader.id, wavenetVoice: discussionReader.wavenetId };
 
-    let nextPrefetch = null;
     try {
-      for (let i = 0; i < chunks.length; i++) {
-        if (!replyPlaybackActive) break;
-        const piece = chunks[i].text;
-        activeAbort = new AbortController();
-        const res = (nextPrefetch && (await nextPrefetch)) || (await synthesizeClip(piece, activeAbort.signal, discussionVoiceOpts));
-        nextPrefetch = null;
-        if (!replyPlaybackActive) break;
-
-        // Prefetch next chunk of the reply while playing current one (Chirp 3 HD only to protect Gemini TTS RPM)
-        if (i + 1 < chunks.length && res.engine !== 'gemini-tts') {
-          prefetchAbort = new AbortController();
-          nextPrefetch = synthesizeClip(chunks[i + 1].text, prefetchAbort.signal, discussionVoiceOpts).catch(() => null);
-        }
-
-        if (replyLoading) { replyLoading = false; notifyVoiceState(); }
-        await playBlobReliably(res.blob);
-      }
+      activeAbort = new AbortController();
+      const res = await synthesizeClip(cleanFull, activeAbort.signal, discussionVoiceOpts);
+      if (!replyPlaybackActive) return;
+      replyLoading = false;
+      notifyVoiceState();
+      await playBlobReliably(res.blob);
     } catch (err) {
       if (err?.name !== 'AbortError') setReadStatus(err.message || 'تعذّر تشغيل صوت الرد.');
     } finally {

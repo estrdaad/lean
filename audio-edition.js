@@ -283,8 +283,29 @@
     }
     if (action === 'back' || action === 'forward') voice.seek(state.time + (action === 'back' ? -15 : 15));
     if ((action === 'previous' || action === 'next') && selected) {
-      const ch = voice.chapters.find(c => c.id === selected);
-      start(selected, Math.max(0, Math.min(ch.parts - 1, (state.part || 0) + (action === 'previous' ? -1 : 1))));
+      const chapters = voice.chapters;
+      const chIdx = chapters.findIndex(c => c.id === selected);
+      if (chIdx >= 0) {
+        const ch = chapters[chIdx];
+        const currentPart = state.chapterId === selected ? (state.part || 0) : (saved.chapterId === selected ? (saved.part || 0) : 0);
+        if (action === 'previous') {
+          if (currentPart > 0) {
+            start(selected, currentPart - 1);
+          } else if (chIdx > 0) {
+            const prevCh = chapters[chIdx - 1];
+            start(prevCh.id, Math.max(0, prevCh.parts - 1));
+          } else {
+            start(selected, 0);
+          }
+        } else {
+          if (currentPart < ch.parts - 1) {
+            start(selected, currentPart + 1);
+          } else if (chIdx < chapters.length - 1) {
+            const nextCh = chapters[chIdx + 1];
+            start(nextCh.id, 0);
+          }
+        }
+      }
     }
     if (action === 'bookmark' && state.chapterId) { marks.push({ chapterId: state.chapterId, part: state.part, time: state.time, startBlock: state.startBlock }); write('bookmarks', marks); renderMarks(); }
     if (action === 'refresh-quota') { voice.refreshStatus().then(renderQuota); }
@@ -469,7 +490,7 @@
     actionBar.hidden = true;
     if (screen.hidden) open();
     persist();
-    voice?.discussAndSpeak?.('ادخل في الفكرة مباشرة دون أي مقدمة أو ترحيب: وضّح جوهر هذا الفصل والفقرة واربطها بحالة عملية أو مثال واقعي.', { blockIndex: chosenBlock, forceSpeak: true });
+    voice?.discussAndSpeak?.('ادخل في الفكرة مباشرة دون أي تحية في البداية ودون أي توديع أو خاتمة في النهاية: وضّح جوهر هذا الفصل والفقرة واربطها بحالة عملية أو مثال واقعي.', { blockIndex: chosenBlock, forceSpeak: true });
     render();
   };
   document.addEventListener('click', event => { if (!article.contains(event.target) && !actionBar.contains(event.target)) actionBar.hidden = true; });
