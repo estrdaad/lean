@@ -107,6 +107,81 @@ async function putKvCachedAudio(env, key, bytes, metadata) {
   }
 }
 
+function bytesToBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    binary += String.fromCharCode(...u8.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function isDriveArchiveConfigured(env) {
+  return Boolean(env?.GDRIVE_BRIDGE_URL && env?.GDRIVE_BRIDGE_TOKEN);
+}
+
+async function getDriveArchivedAudio(env, key) {
+  if (!isDriveArchiveConfigured(env)) return null;
+  try {
+    const url = new URL(env.GDRIVE_BRIDGE_URL);
+    url.searchParams.set('key', key);
+    url.searchParams.set('token', env.GDRIVE_BRIDGE_TOKEN);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let resp;
+    try {
+      resp = await fetch(url.toString(), { method: 'GET', redirect: 'follow', signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!resp.ok) return null;
+    const data = await resp.json().catch(() => null);
+    if (!data?.found || !data.dataBase64) return null;
+    return {
+      bytes: base64ToBytes(data.dataBase64),
+      metadata: {
+        contentType: data.contentType || 'audio/mpeg',
+        engine: data.engine || '',
+        model: data.model || ''
+      }
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function putDriveArchivedAudio(env, key, bytes, metadata = {}) {
+  if (!isDriveArchiveConfigured(env) || !bytes) return false;
+  const byteLength = bytes.byteLength ?? bytes.length ?? 0;
+  if (!byteLength || byteLength > MAX_KV_AUDIO_BYTES) return false;
+  try {
+    const resp = await fetch(env.GDRIVE_BRIDGE_URL, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        token: env.GDRIVE_BRIDGE_TOKEN,
+        key,
+        contentType: metadata.contentType || 'audio/mpeg',
+        engine: metadata.engine || '',
+        model: metadata.model || '',
+        dataBase64: bytesToBase64(bytes)
+      })
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 function corsHeaders(request, env) {
   const origin = request.headers.get('origin') || '';
   const allowed = (env.ALLOWED_ORIGINS || 'https://estrdaad.github.io,http://localhost:8087,http://127.0.0.1:8087')
@@ -135,7 +210,7 @@ async function sha256Hex(str) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function handleTts(request, env, cors) {
+export async function handleTts(request, env, cors, ctx) {
   if (!env.GOOGLE_TTS_API_KEY) {
     // Never switch to a potentially billable Gemini model implicitly.
     return jsonResp({ error: 'GOOGLE_TTS_API_KEY secret is not configured.' }, 503, cors);
@@ -184,6 +259,27 @@ export async function handleTts(request, env, cors) {
       await edgeCache.put(cacheUrl, kvResp.clone());
     }
     return kvResp;
+  }
+
+  const driveCached = await getDriveArchivedAudio(env, kvAudioKey);
+  if (driveCached) {
+    const contentType = driveCached.metadata?.contentType || 'audio/mpeg';
+    const restoreTask = putKvCachedAudio(env, kvAudioKey, driveCached.bytes, { contentType, engine });
+    if (ctx?.waitUntil) ctx.waitUntil(restoreTask); else await restoreTask;
+    const driveResp = new Response(driveCached.bytes, {
+      status: 200,
+      headers: {
+        'content-type': contentType,
+        'cache-control': 'public, max-age=2592000',
+        'x-cache': 'HIT-DRIVE',
+        'x-tts-engine': engine,
+        ...cors
+      }
+    });
+    if (edgeCache) {
+      await edgeCache.put(cacheUrl, driveResp.clone());
+    }
+    return driveResp;
   }
 
   // Enforce hard $0.00/month limits BEFORE calling Google
@@ -240,6 +336,8 @@ export async function handleTts(request, env, cors) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
 
   await putKvCachedAudio(env, kvAudioKey, bytes, { contentType: 'audio/mpeg', engine });
+  const archiveTask = putDriveArchivedAudio(env, kvAudioKey, bytes, { contentType: 'audio/mpeg', engine });
+  if (ctx?.waitUntil) ctx.waitUntil(archiveTask); else archiveTask.catch(() => {});
 
   const audioResp = new Response(bytes, {
     status: 200,
@@ -317,7 +415,7 @@ export async function handleDiscuss(request, env, cors) {
   });
 }
 
-export async function handleGeminiTts(request, env, cors) {
+export async function handleGeminiTts(request, env, cors, ctx) {
   if (!env.GEMINI_API_KEY) {
     return jsonResp({ error: 'GEMINI_API_KEY secret is not configured.' }, 503, cors);
   }
@@ -361,6 +459,27 @@ export async function handleGeminiTts(request, env, cors) {
       await edgeCache.put(cacheUrl, kvResp.clone());
     }
     return kvResp;
+  }
+
+  const driveCached = await getDriveArchivedAudio(env, kvAudioKey);
+  if (driveCached) {
+    const contentType = driveCached.metadata?.contentType || 'audio/wav';
+    const model = driveCached.metadata?.model || '';
+    const restoreTask = putKvCachedAudio(env, kvAudioKey, driveCached.bytes, { contentType, engine: 'gemini-tts', ...(model ? { model } : {}) });
+    if (ctx?.waitUntil) ctx.waitUntil(restoreTask); else await restoreTask;
+    const headers = {
+      'content-type': contentType,
+      'cache-control': 'public, max-age=2592000',
+      'x-cache': 'HIT-DRIVE',
+      'x-tts-engine': 'gemini-tts',
+      ...cors
+    };
+    if (model) headers['x-tts-model'] = model;
+    const driveResp = new Response(driveCached.bytes, { status: 200, headers });
+    if (edgeCache) {
+      await edgeCache.put(cacheUrl, driveResp.clone());
+    }
+    return driveResp;
   }
 
   const dayKey = `gemini_tts:d:${utcDayKey()}`;
@@ -452,6 +571,12 @@ export async function handleGeminiTts(request, env, cors) {
     engine: 'gemini-tts',
     model: usedModel
   });
+  const archiveTask = putDriveArchivedAudio(env, kvAudioKey, bytes, {
+    contentType,
+    engine: 'gemini-tts',
+    model: usedModel
+  });
+  if (ctx?.waitUntil) ctx.waitUntil(archiveTask); else archiveTask.catch(() => {});
 
   const audioResp = new Response(bytes, {
     status: 200,
@@ -487,13 +612,13 @@ async function handleAudioCacheStatus(request, env, cors) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const cors = corsHeaders(request, env);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
     if (request.method === 'POST' && url.pathname === '/audio-cache-status') return handleAudioCacheStatus(request, env, cors);
-    if (request.method === 'POST' && url.pathname === '/tts') return handleTts(request, env, cors);
-    if (request.method === 'POST' && url.pathname === '/tts-gemini') return handleGeminiTts(request, env, cors);
+    if (request.method === 'POST' && url.pathname === '/tts') return handleTts(request, env, cors, ctx);
+    if (request.method === 'POST' && url.pathname === '/tts-gemini') return handleGeminiTts(request, env, cors, ctx);
     if (request.method === 'POST' && url.pathname === '/discuss') return handleDiscuss(request, env, cors);
     if (request.method === 'GET' && url.pathname === '/status') {
       const [usedMonth, usedDay, usedGemini, usedGeminiTts] = await Promise.all([
@@ -514,10 +639,12 @@ export default {
         status: 'ok',
         kvPersistent: Boolean(env.QUOTA_KV),
         audioCachePersistent: Boolean(getAudioKv(env)),
+        driveArchiveConfigured: isDriveArchiveConfigured(env),
         audioDailyLimitEnabled: env.AUDIO_DAILY_LIMIT_DISABLED !== 'true',
         secretsConfigured: {
           googleTts: Boolean(env.GOOGLE_TTS_API_KEY),
-          gemini: Boolean(env.GEMINI_API_KEY)
+          gemini: Boolean(env.GEMINI_API_KEY),
+          googleDrive: isDriveArchiveConfigured(env)
         },
         usage: {
           chirpMonthlyChars: Math.max(usedMonth, protectedUsage?.chirp3 || 0),

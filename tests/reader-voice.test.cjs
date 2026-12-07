@@ -414,3 +414,43 @@ test('cloud audio inspection checks existing keys without downloading audio or c
     assert.equal(writes,0);
   } finally {global.fetch=previousFetch;}
 });
+
+test('voice-bridge worker restores expired KV audio from Google Drive archive and re-caches in KV with 0 TTS quota', async () => {
+  const worker = (await import('../voice-bridge/worker.mjs')).default;
+  const previousFetch = global.fetch;
+  const kvStore = new Map();
+  let driveGetCalls = 0, ttsUpstreamCalls = 0;
+  const archivedWav = Buffer.from('RIFF....WAVEfmt ').toString('base64');
+  global.fetch = async (url) => {
+    const s = String(url);
+    if (s.startsWith('https://drive-bridge.test')) {
+      driveGetCalls++;
+      return new Response(JSON.stringify({ found: true, dataBase64: archivedWav, contentType: 'audio/wav', engine: 'gemini-tts', model: 'gemini-3.8-flash-lite-tts' }), { headers: { 'content-type': 'application/json' } });
+    }
+    ttsUpstreamCalls++;
+    throw new Error('Should not call TTS provider when found in Google Drive archive');
+  };
+  const env = {
+    GEMINI_API_KEY: 'test',
+    GDRIVE_BRIDGE_URL: 'https://drive-bridge.test/exec',
+    GDRIVE_BRIDGE_TOKEN: 'secret-token',
+    QUOTA_KV: {
+      async get(key) { return kvStore.get(key)?.value || null; },
+      async getWithMetadata(key) { return kvStore.get(key) || { value: null, metadata: null }; },
+      async put(key, value, opts) { kvStore.set(key, { value, metadata: opts?.metadata || {} }); }
+    }
+  };
+  try {
+    const req = () => new Request('https://worker.test/tts-gemini', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'مقطع محفوظ في درايف', voice: 'Charon' }) });
+    const res1 = await worker.fetch(req(), env);
+    assert.equal(res1.status, 200);
+    assert.equal(res1.headers.get('x-cache'), 'HIT-DRIVE');
+    assert.equal(driveGetCalls, 1);
+    assert.equal(ttsUpstreamCalls, 0);
+    // Second request hits KV directly without touching Google Drive again
+    const res2 = await worker.fetch(req(), env);
+    assert.equal(res2.status, 200);
+    assert.equal(res2.headers.get('x-cache'), 'HIT-KV');
+    assert.equal(driveGetCalls, 1);
+  } finally { global.fetch = previousFetch; }
+});
