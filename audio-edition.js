@@ -69,7 +69,9 @@
     const state = voice.snapshot;
     if (state.chapterId && (state.playing || state.paused)) selected = state.chapterId;
     const chapter = voice.chapters.find(ch => ch.id === selected) || voice.chapters[0];
-    $('current').textContent = chapter?.title || 'لا توجد فصول صوتية';
+    $('current').textContent = chapter?.title
+      ? (chapter.reader ? `${chapter.title} · القارئ: ${chapter.reader.name}` : chapter.title)
+      : 'لا توجد فصول صوتية';
     const part = state.chapterId === selected ? state.part : saved.part || 0;
     $('part').textContent = chapter ? `المقطع ${Math.min(part + 1, chapter.parts)} من ${chapter.parts}` : '';
     const isLoading = state.replyLoading || state.phase === 'loading';
@@ -156,7 +158,8 @@
   function updateParts(section) {
     const state = voice.snapshot;
     const parts = voice.getChapterParts(section.dataset.chapterId);
-    setText(section.querySelector('.ae-chapter-meta'), `عرض مقاطع الفصل`);
+    const chapterObj = voice.chapters.find(ch => ch.id === section.dataset.chapterId);
+    setText(section.querySelector('.ae-chapter-meta'), chapterObj?.reader ? `القارئ: ${chapterObj.reader.name}` : 'عرض مقاطع الفصل');
     section.querySelectorAll('[data-part-index]').forEach(button => {
       const part = parts[Number(button.dataset.partIndex)];
       if (!part) return;
@@ -172,7 +175,7 @@
       const section = document.createElement('details'); section.className = 'ae-chapter'; section.dataset.chapterId = chapter.id;
       const summary = document.createElement('summary'); summary.dataset.chapter = chapter.id;
       const name = document.createElement('span'); name.textContent = `${i + 1}. ${chapter.title}`;
-      const meta = document.createElement('small'); meta.className = 'ae-chapter-meta'; meta.textContent = 'عرض مقاطع الفصل';
+      const meta = document.createElement('small'); meta.className = 'ae-chapter-meta'; meta.textContent = chapter.reader ? `القارئ: ${chapter.reader.name}` : 'عرض مقاطع الفصل';
       const list = document.createElement('div'); list.className = 'ae-parts-list';
       summary.append(name, meta); section.append(summary, list);
       section.addEventListener('toggle', () => { if (section.open) fillParts(section); });

@@ -454,3 +454,67 @@ test('voice-bridge worker restores expired KV audio from Google Drive archive an
     assert.equal(driveGetCalls, 1);
   } finally { global.fetch = previousFetch; }
 });
+
+test('chapter reader rotation assigns distinct alternating readers per chapter and a different voice for discussion', () => {
+  const chapters = Array.from({ length: 6 }, (_, i) => ({
+    id: `ch-${i + 1}`,
+    title: `الفصل ${i + 1}`,
+    paragraphs: [{ blockIndex: i, text: `نص الفصل رقم ${i + 1} `.repeat(30).trim() }]
+  }));
+  const built = Core.buildChapterSegments(chapters, {
+    minChars: Core.LIMITS.AUDIO_CLIP_MIN_CHARS,
+    targetChars: Core.LIMITS.AUDIO_CLIP_TARGET_CHARS,
+    maxChars: Core.LIMITS.AUDIO_CLIP_MAX_CHARS,
+    respectParagraphBoundary: true,
+    efficientPacking: true
+  });
+
+  assert.equal(built.chapters.length, 6);
+  for (let i = 0; i < built.chapters.length; i++) {
+    const reader = built.chapters[i].reader;
+    assert.ok(reader && reader.id && reader.name && reader.wavenetId);
+    if (i > 0) {
+      assert.notEqual(reader.id, built.chapters[i - 1].reader.id, 'Consecutive chapters must rotate readers');
+    }
+    const discussReader = Core.getDiscussionReader(reader.id);
+    assert.notEqual(discussReader.id, reader.id, 'Discussion speaker must differ from chapter reader');
+    assert.notEqual(discussReader.wavenetId, reader.wavenetId, 'Discussion WaveNet voice must differ from chapter reader');
+    assert.notEqual(discussReader.gender, reader.gender, 'Discussion speaker should contrast gender with chapter reader');
+  }
+});
+
+test('2-5 minute audio clip packing respects paragraph and chapter boundaries and splits safely for upstream APIs', () => {
+  const makePara = (idx, repeats) => ({
+    blockIndex: idx,
+    text: `فقرة رقم ${idx} تتناول مفاهيم الابتكار والإدارة الحديثة بأسلوب عربي واضح ومترابط. `.repeat(repeats).trim()
+  });
+  // ~700 chars per paragraph -> 3-4 paragraphs should form a 2-5 min clip (1600-3600 chars)
+  const paragraphs = Array.from({ length: 10 }, (_, i) => makePara(i, 10));
+  const built = Core.buildChapterSegments(
+    [{ id: 'ch-long', title: 'فصل طويل', paragraphs }],
+    {
+      minChars: Core.LIMITS.AUDIO_CLIP_MIN_CHARS,
+      targetChars: Core.LIMITS.AUDIO_CLIP_TARGET_CHARS,
+      maxChars: Core.LIMITS.AUDIO_CLIP_MAX_CHARS,
+      respectParagraphBoundary: true,
+      efficientPacking: true
+    }
+  );
+  const parts = built.chapters[0].parts;
+  assert.ok(parts.length >= 2);
+  // Every non-final part must be within 2-5 min range (1600..3600 chars), and final part <= 3600 chars
+  parts.forEach((part, idx) => {
+    assert.ok(part.text.length <= Core.LIMITS.AUDIO_CLIP_MAX_CHARS, `Part ${idx} exceeded 5 min cap: ${part.text.length}`);
+    if (idx < parts.length - 1) {
+      assert.ok(part.text.length >= Core.LIMITS.AUDIO_CLIP_MIN_CHARS, `Part ${idx} under 2 min floor: ${part.text.length}`);
+    }
+    // Splitting for single TTS request must keep every slice <= 2100 chars and preserve all words
+    const slices = Core.splitForSingleTtsRequest(part.text);
+    assert.ok(slices.every(s => s.length <= Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS));
+    assert.equal(slices.join(' ').replace(/\s+/g, ' ').trim(), part.text.replace(/\s+/g, ' ').trim());
+  });
+  // No paragraph should be split across two parts
+  for (const para of paragraphs) {
+    assert.ok(parts.some(p => p.text.includes(para.text)), `Paragraph ${para.blockIndex} was split across parts`);
+  }
+});

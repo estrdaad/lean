@@ -23,17 +23,82 @@
     CHUNK_TARGET_CHARS: 420,           // Optimal chunk size for Chirp 3 HD
     CHUNK_MAX_CHARS: 650,              // Hard upper bound per Chirp 3 HD request
     GEMINI_TTS_TARGET_CHARS: 1800,     // Full page in 1 request for Gemini TTS (3-4x longer free listening)
-    GEMINI_TTS_MAX_CHARS: 2150         // Hard upper bound per Gemini TTS request
+    GEMINI_TTS_MAX_CHARS: 2150,        // Hard upper bound per Gemini TTS request
+    AUDIO_CLIP_MIN_CHARS: 1600,        // ~2 minutes of Arabic narration
+    AUDIO_CLIP_TARGET_CHARS: 2400,     // ~3 minutes target duration
+    AUDIO_CLIP_MAX_CHARS: 3600,        // ~4.5–5 minutes upper bound
+    TTS_SINGLE_REQUEST_MAX_CHARS: 2100 // Safe single-request cap for Worker & Google Cloud 5000-byte UTF-8 limit
   });
 
   const CHIRP3_VOICES = Object.freeze([
-    { id: 'ar-XA-Chirp3-HD-Charon', label: 'تشارون — رجالي هادئ (مقترح للكتب)', gender: 'MALE' },
-    { id: 'ar-XA-Chirp3-HD-Orus', label: 'أوروس — رجالي رصين', gender: 'MALE' },
-    { id: 'ar-XA-Chirp3-HD-Fenrir', label: 'فنرير — رجالي عميق', gender: 'MALE' },
-    { id: 'ar-XA-Chirp3-HD-Aoede', label: 'أويدي — نسائي واضح', gender: 'FEMALE' },
-    { id: 'ar-XA-Chirp3-HD-Kore', label: 'كوري — نسائي متوازن', gender: 'FEMALE' },
-    { id: 'ar-XA-Chirp3-HD-Leda', label: 'ليدا — نسائي دافئ', gender: 'FEMALE' }
+    { id: 'ar-XA-Chirp3-HD-Charon', name: 'تشارون', label: 'تشارون — رجالي هادئ (مقترح للكتب)', gender: 'MALE', wavenetId: 'ar-XA-Wavenet-B' },
+    { id: 'ar-XA-Chirp3-HD-Orus', name: 'أوروس', label: 'أوروس — رجالي رصين', gender: 'MALE', wavenetId: 'ar-XA-Wavenet-C' },
+    { id: 'ar-XA-Chirp3-HD-Fenrir', name: 'فنرير', label: 'فنرير — رجالي عميق', gender: 'MALE', wavenetId: 'ar-XA-Wavenet-B' },
+    { id: 'ar-XA-Chirp3-HD-Aoede', name: 'أويدي', label: 'أويدي — نسائي واضح', gender: 'FEMALE', wavenetId: 'ar-XA-Wavenet-A' },
+    { id: 'ar-XA-Chirp3-HD-Kore', name: 'كوري', label: 'كوري — نسائي متوازن', gender: 'FEMALE', wavenetId: 'ar-XA-Wavenet-D' },
+    { id: 'ar-XA-Chirp3-HD-Leda', name: 'ليدا', label: 'ليدا — نسائي دافئ', gender: 'FEMALE', wavenetId: 'ar-XA-Wavenet-A' }
   ]);
+
+  // Alternating male/female rotation order across consecutive chapters
+  const CHAPTER_READER_ORDER = Object.freeze([
+    CHIRP3_VOICES[0], // تشارون (MALE)
+    CHIRP3_VOICES[5], // ليدا (FEMALE)
+    CHIRP3_VOICES[1], // أوروس (MALE)
+    CHIRP3_VOICES[3], // أويدي (FEMALE)
+    CHIRP3_VOICES[2], // فنرير (MALE)
+    CHIRP3_VOICES[4]  // كوري (FEMALE)
+  ]);
+
+  /**
+   * Deterministically assigns a rotating reader to each chapter index.
+   */
+  function getChapterReader(chapterIndex = 0, voices = CHAPTER_READER_ORDER) {
+    const pool = Array.isArray(voices) && voices.length ? voices : CHAPTER_READER_ORDER;
+    const idx = Math.abs(Math.floor(Number(chapterIndex) || 0)) % pool.length;
+    return pool[idx];
+  }
+
+  /**
+   * Picks a discussion voice that is always distinct from the chapter's reader
+   * (preferring contrasting gender so the discussion clearly sounds like a second speaker).
+   */
+  function getDiscussionReader(chapterReaderId, voices = CHAPTER_READER_ORDER) {
+    const pool = Array.isArray(voices) && voices.length ? voices : CHAPTER_READER_ORDER;
+    const currentIdx = pool.findIndex(v => v.id === chapterReaderId);
+    const current = currentIdx >= 0 ? pool[currentIdx] : pool[0];
+    const opposite = pool.find(v => v.id !== current.id && v.gender !== current.gender && v.wavenetId !== current.wavenetId)
+      || pool.find(v => v.id !== current.id && v.gender !== current.gender)
+      || pool.find(v => v.id !== current.id);
+    return opposite || pool[0];
+  }
+
+  /**
+   * Splits a longer 2-5 minute clip text into safe single-request slices (<= maxChars)
+   * along paragraph or sentence boundaries so upstream API limits are never exceeded.
+   */
+  function splitForSingleTtsRequest(text, maxChars = LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS) {
+    const clean = String(text || '').trim();
+    if (!clean) return [];
+    if (clean.length <= maxChars) return [clean];
+    const paragraphs = clean.split(/\n+/).map(p => p.trim()).filter(Boolean);
+    const slices = [];
+    let current = '';
+    for (const para of paragraphs) {
+      const pieces = para.length <= maxChars ? [para] : splitLongText(para, maxChars);
+      for (const piece of pieces) {
+        if (!current) {
+          current = piece;
+        } else if (current.length + 1 + piece.length <= maxChars) {
+          current += '\n' + piece;
+        } else {
+          slices.push(current);
+          current = piece;
+        }
+      }
+    }
+    if (current) slices.push(current);
+    return slices;
+  }
 
   const GEMINI_MODELS = Object.freeze([
     { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite (الأسرع والأكثر استقرارًا)' },
@@ -442,7 +507,11 @@
     let totalChars = 0;
     let totalSavedByClean = 0;
 
-    const minChars = Math.min(200, Math.floor(maxChars / 3));
+    const minChars = Number.isFinite(Number(options.minChars)) && Number(options.minChars) > 0
+      ? Math.min(targetChars, Math.floor(Number(options.minChars)))
+      : Math.min(200, Math.floor(maxChars / 3));
+    const respectParagraphBoundary = Boolean(options.respectParagraphBoundary);
+    const shortChapterMin = Math.min(200, Math.floor(maxChars / 3));
     const preserved = new Set(options.preserveChapterIds || []);
     const inputChapters = (chapters || []).map(ch => ({ ...ch, paragraphs: [...(ch.paragraphs || [])], mergedChapterIds: [...(ch.mergedChapterIds || [])] }));
     if (options.efficientPacking) {
@@ -450,7 +519,7 @@
       for (let i = 0; i < inputChapters.length; i++) {
         const ch = inputChapters[i];
         const size = ch.paragraphs.map(p => cleanTextForTTS(p.text).text).join(' ').trim().length;
-        if (size >= minChars || inputChapters.length === 1 || preserved.has(ch.id)) continue;
+        if (size >= shortChapterMin || inputChapters.length === 1 || preserved.has(ch.id)) continue;
         const next = inputChapters[i + 1];
         if (next && preserved.has(next.id)) continue;
         if (!next && preserved.has(inputChapters[i - 1]?.id)) continue;
@@ -500,7 +569,8 @@
             continue;
           }
           const combinedLen = current.text.length + 1 + piece.length;
-          if (combinedLen <= targetChars || (current.text.length < 160 && combinedLen <= maxChars)) {
+          const underMinimum = respectParagraphBoundary ? current.text.length < minChars : current.text.length < 160;
+          if (combinedLen <= targetChars || (underMinimum && combinedLen <= maxChars)) {
             current.text += '\n' + piece;
             for (const blockIndex of item.blockIndexes) if (!current.blockIndexes.includes(blockIndex)) current.blockIndexes.push(blockIndex);
             current.paragraphCount += 1;
@@ -516,7 +586,7 @@
       }
       if (current) rawParts.push(current);
       if (efficient) {
-        // Repair short heads/tails, even when the adjacent paragraph already fills the request.
+        // Repair short heads/tails without splitting paragraphs when respectParagraphBoundary is active.
         for (let i = 0; i < rawParts.length && rawParts.length > 1; i++) {
           if (rawParts[i].text.length >= minChars) continue;
           const leftIndex = i < rawParts.length - 1 ? i : i - 1;
@@ -526,7 +596,7 @@
           if (text.length <= maxChars) {
             rawParts.splice(leftIndex, 2, { ...metadata, text });
             i = Math.max(-1, leftIndex - 1);
-          } else {
+          } else if (!respectParagraphBoundary) {
             const midpoint = Math.floor(text.length / 2);
             const lower = Math.max(minChars, text.length - maxChars);
             const upper = Math.min(maxChars, text.length - minChars);
@@ -565,11 +635,13 @@
         };
       });
 
+      const chapterReader = getChapterReader(chIdx);
       builtChapters.push({
         id: chapterId,
         mergedChapterIds: ch.mergedChapterIds,
         index: chIdx,
         title: chapterTitle,
+        reader: chapterReader,
         totalChars: chapterChars,
         paragraphCount: chapterParagraphs,
         parts
@@ -652,7 +724,11 @@
   return {
     LIMITS,
     CHIRP3_VOICES,
+    CHAPTER_READER_ORDER,
     GEMINI_MODELS,
+    getChapterReader,
+    getDiscussionReader,
+    splitForSingleTtsRequest,
     utcMonthKey,
     utcDayKey,
     cleanTextForTTS,

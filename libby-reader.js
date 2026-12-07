@@ -667,12 +667,13 @@
     if (!list) return;
     list.innerHTML = '';
 
-    CHAPTER_METAS.forEach((ch) => {
+    CHAPTER_METAS.forEach((ch, idx) => {
       const li = document.createElement('li');
       const chInfo = state.chapterPages.find(c => c.id === ch.id);
       const page = chInfo ? chInfo.page : 1;
       const isCur = state.currentChapterTitle === ch.title;
       const isExpanded = expandedTocId === ch.id;
+      const readerInfo = window.ReaderVoice?.getChapterReader?.(ch.id) || window.ReaderVoiceCore?.getChapterReader?.(idx);
 
       li.className = `toc-item-wrap ${isCur ? 'current-chapter' : ''} ${isExpanded ? 'is-expanded' : ''}`;
 
@@ -681,7 +682,7 @@
       row.setAttribute('role', 'button');
       row.tabIndex = 0;
       const title = document.createElement('span'); title.textContent = ch.title;
-      const number = document.createElement('span'); number.className = 'toc-page-num'; number.textContent = `ص. ${page}`;
+      const number = document.createElement('span'); number.className = 'toc-page-num'; number.textContent = readerInfo ? `القارئ: ${readerInfo.name} · ص. ${page}` : `ص. ${page}`;
       row.append(title, number);
 
       const actions = document.createElement('div');
