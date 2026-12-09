@@ -111,7 +111,7 @@
     const audio=$('settings-audio'),services=$('settings-services'),discuss=$('settings-discuss');
     for(const el of [audio,services,discuss])el.replaceChildren();
     const options=document.querySelector('#audio-edition .ae-options');if(options)audio.append(options);
-    field('vai-set-engine',audio,'محرك الصوت');field('vai-set-voice',audio,'صوت Chirp 3 HD');field('vai-set-wavenet-voice',audio,'صوت WaveNet');
+    field('vai-set-engine',audio,'محرك الصوت');field('vai-set-voice',audio,'صوت القراءة العربية');field('vai-set-wavenet-voice',audio,'صوت WaveNet');
     const advancedAudio=details('خيارات متقدمة');
     field('vai-set-rate',advancedAudio,'سرعة التوليد');field('vai-set-autoturn',advancedAudio,'متابعة النص تلقائيًا');
     const bookmark=options?.querySelector('[data-action="bookmark"]');if(bookmark){bookmark.classList.add('library-button');advancedAudio.append(bookmark);}
