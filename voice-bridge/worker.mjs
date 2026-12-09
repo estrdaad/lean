@@ -1,4 +1,5 @@
 import { googleBillingMonthKey } from './audio-quota.mjs';
+import { synthesizeFreeGemini, freeGeminiStatus } from './gemini-accounts.mjs';
 import { ttsAccounts, ttsQuotaName, ttsCounterKey, ttsMonthlyCap } from './tts-accounts.mjs';
 export { AudioQuota } from './audio-quota.mjs';
 /**
@@ -420,9 +421,6 @@ export async function handleDiscuss(request, env, cors) {
 }
 
 export async function handleGeminiTts(request, env, cors, ctx) {
-  if (!env.GEMINI_API_KEY) {
-    return jsonResp({ error: 'GEMINI_API_KEY secret is not configured.' }, 503, cors);
-  }
   let body;
   try { body = await request.json(); } catch { return jsonResp({ error: 'Invalid JSON.' }, 400, cors); }
 
@@ -486,10 +484,19 @@ export async function handleGeminiTts(request, env, cors, ctx) {
     return driveResp;
   }
 
+  const useFreePool = body.freeTierOnly === true || Boolean(env.GEMINI_TTS_ACCOUNTS);
+  let freeResult = null;
+  if (useFreePool) {
+    freeResult = await synthesizeFreeGemini(text, voiceName, env);
+    if (freeResult.status !== 200) return jsonResp({ error: freeResult.error, engine: 'gemini-tts' }, freeResult.status, { ...cors, 'x-tts-engine': 'gemini-tts' });
+  } else if (!env.GEMINI_API_KEY) {
+    return jsonResp({ error: 'GEMINI_API_KEY secret is not configured.' }, 503, cors);
+  }
+
   const dayKey = `gemini_tts:d:${utcDayKey()}`;
   const dailyCap = Number(env.GEMINI_TTS_DAILY_CAP) || SAFE_GEMINI_TTS_DAILY_REQ;
-  const usedDay = await getCounter(env, dayKey);
-  if (env.AUDIO_DAILY_LIMIT_DISABLED !== 'true' && body.bypassDailyCap !== true && usedDay >= dailyCap) {
+  const usedDay = useFreePool ? 0 : await getCounter(env, dayKey);
+  if (!useFreePool && env.AUDIO_DAILY_LIMIT_DISABLED !== 'true' && body.bypassDailyCap !== true && usedDay >= dailyCap) {
     return jsonResp(
       { error: 'Daily free-tier Gemini TTS cap reached.', engine: 'gemini-tts' },
       429,
@@ -500,7 +507,7 @@ export async function handleGeminiTts(request, env, cors, ctx) {
   let upstream = null;
   let upstreamText = '';
   let usedModel = GEMINI_TTS_MODELS[0];
-  for (const candidateModel of GEMINI_TTS_MODELS) {
+  for (const candidateModel of (useFreePool ? [] : GEMINI_TTS_MODELS)) {
     usedModel = candidateModel;
     upstream = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
@@ -520,7 +527,7 @@ export async function handleGeminiTts(request, env, cors, ctx) {
     if (upstream.ok) break;
     if (![404, 429, 500, 503].includes(upstream.status)) break;
   }
-  if (!upstream || !upstream.ok) {
+  if (!useFreePool && (!upstream || !upstream.ok)) {
     let detail = '';
     try {
       const parsed = JSON.parse(upstreamText);
@@ -541,12 +548,13 @@ export async function handleGeminiTts(request, env, cors, ctx) {
     );
   }
 
+  if (useFreePool) usedModel = freeResult.model;
   let data;
-  try { data = JSON.parse(upstreamText); } catch { return jsonResp({ error: 'Invalid JSON from Gemini TTS.', engine: 'gemini-tts' }, 502, { ...cors, 'x-tts-engine': 'gemini-tts' }); }
-  const inline = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+  try { data = useFreePool ? freeResult.data : JSON.parse(upstreamText); } catch { return jsonResp({ error: 'Invalid JSON from Gemini TTS.', engine: 'gemini-tts' }, 502, { ...cors, 'x-tts-engine': 'gemini-tts' }); }
+  const inline = data?.candidates?.[0]?.content?.parts?.find(part => part.inlineData?.data)?.inlineData;
   if (!inline?.data) return jsonResp({ error: 'No audio returned from Gemini TTS.', engine: 'gemini-tts' }, 502, { ...cors, 'x-tts-engine': 'gemini-tts' });
 
-  await addCounter(env, dayKey, 1, 2 * 86400);
+  if (!useFreePool) await addCounter(env, dayKey, 1, 2 * 86400);
 
   const bin = atob(inline.data);
   let bytes = new Uint8Array(bin.length);
@@ -657,12 +665,13 @@ export default {
     if (request.method === 'POST' && url.pathname === '/tts-gemini') return handleGeminiTts(request, env, cors, ctx);
     if (request.method === 'POST' && url.pathname === '/discuss') return handleDiscuss(request, env, cors);
     if (request.method === 'GET' && url.pathname === '/status') {
-      const [accounts, usedGemini, usedGeminiTts] = await Promise.all([
-        ttsAccountStatus(env), getCounter(env, `gemini:d:${utcDayKey()}`), getCounter(env, `gemini_tts:d:${utcDayKey()}`)
+      const [accounts, usedGemini, usedGeminiTts, geminiFree] = await Promise.all([
+        ttsAccountStatus(env), getCounter(env, `gemini:d:${utcDayKey()}`), getCounter(env, `gemini_tts:d:${utcDayKey()}`), freeGeminiStatus(env)
       ]);
       return jsonResp({
         quotaProtectionReady: accounts.quotaProtectionReady,
         ttsAccounts: { keyCount: accounts.keyCount, projectCount: accounts.projectCount, configurationError: accounts.configurationError, groups: accounts.groups },
+        geminiTtsAccounts: geminiFree,
         status: 'ok',
         kvPersistent: Boolean(env.QUOTA_KV),
         audioCachePersistent: Boolean(getAudioKv(env)),
@@ -671,6 +680,7 @@ export default {
         secretsConfigured: {
           googleTts: accounts.keyCount > 0 && !accounts.configurationError,
           gemini: Boolean(env.GEMINI_API_KEY),
+          geminiTtsFree: geminiFree.configured && !geminiFree.configurationError,
           googleDrive: isDriveArchiveConfigured(env)
         },
         usage: {
@@ -679,6 +689,7 @@ export default {
           geminiDailyRequests: usedGemini,
           geminiDailyCap: Number(env.GEMINI_DAILY_CAP) || SAFE_GEMINI_DAILY_REQ,
           geminiTtsDailyRequests: usedGeminiTts,
+          geminiFreeTtsDailyRequests: geminiFree.projects.every(project => project.usage) ? geminiFree.projects.reduce((sum, project) => sum + project.usage.requests, 0) : null,
           geminiTtsDailyCap: env.AUDIO_DAILY_LIMIT_DISABLED === 'true' ? null : Number(env.GEMINI_TTS_DAILY_CAP) || SAFE_GEMINI_TTS_DAILY_REQ
         }
       }, 200, cors);

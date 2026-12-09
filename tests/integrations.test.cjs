@@ -32,3 +32,12 @@ test('offline integration page marks previous readings stale and never asserts a
  assert.match(get('protection').textContent,/غير مؤكدة/);
  assert.match(get('storage-status').textContent,/آخر رصد/);
 });
+
+test('free Gemini projects show tracked attempts without inventing a remaining Google quota',async()=>{
+ const free={...status,geminiTtsAccounts:{configured:true,trackingReady:true,keyCount:3,projectCount:2,projects:[{projectId:'first-project',dailyRequestLimit:null,usage:{requests:4,cooldownUntil:Date.now()+60000}},{projectId:'second-project',dailyRequestLimit:10,usage:{requests:2,cooldownUntil:0}}]}};
+ const {get}=await run(async()=>({ok:true,json:async()=>free}));
+ assert.match(get('gemini-free-status').textContent,/مشروع مستقل/);
+ assert.match(get('gemini-free-balances').textContent,/حصة Google المتبقية غير معروفة/);
+ assert.match(get('gemini-free-balances').textContent,/إعادة المحاولة بعد/);
+ assert.match(get('gemini-free-balances').textContent,/سقف محلي/);
+});

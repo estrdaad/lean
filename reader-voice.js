@@ -31,7 +31,7 @@
       proxyUrl: 'https://goog-voice-bridge.estrdaad-reader.workers.dev', // Live Cloudflare Worker proxy
       googleTtsApiKey: '',                // Optional direct Google Cloud TTS API key (restricted)
       geminiApiKey: '',                   // Optional direct Google AI Studio Free Tier key
-      ttsEngine: 'auto',                  // 'auto' (Chirp 3 -> WaveNet) | 'gemini-then-chirp3' | 'chirp3' | 'wavenet' | 'gemini-tts'
+      ttsEngine: 'gemini-free',           // Dedicated free-project pool; no paid fallback.
       chirpVoice: Core.CHIRP3_VOICES[0].id,
       wavenetVoice: 'ar-XA-Wavenet-B',
       geminiModel: Core.GEMINI_MODELS[0].id,
@@ -683,6 +683,7 @@
   }
 
   async function synthesizeGeminiTts(text, signal, opts = {}) {
+    const freeTierOnly = opts.freeTierOnly === true || settings.ttsEngine === 'gemini-free';
     const voice = (opts.voice || settings.chirpVoice || Core.CHIRP3_VOICES[0].id).replace(/^ar-XA-Chirp3-HD-/, '');
     const cacheKey = Core.makeAudioCacheKey('gemini-tts-v3', voice, 1.0, text);
 
@@ -696,6 +697,7 @@
     const bypassDaily = true; // Audio has no application daily limit; monthly guard remains.
     const proxyBase = (settings.proxyUrl || '').trim().replace(/\/+$/, '');
     const apiKey = (settings.geminiApiKey || '').trim();
+    if (freeTierOnly && !proxyBase) throw new Error('يلزم وسيط الصوت لاستخدام مشاريع Gemini المجانية؛ لا يُستخدم مفتاح المناقشة بديلًا.');
     if (!proxyBase && !apiKey) {
       const err = new Error('لم يتم إعداد مفتاح Gemini أو الوسيط السحابي.');
       err.code = 'NO_CREDENTIALS';
@@ -707,7 +709,7 @@
       response = await fetchVoice(`${proxyBase}/tts-gemini`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, voice, bypassDailyCap: bypassDaily }),
+        body: JSON.stringify({ text, voice, bypassDailyCap: bypassDaily, freeTierOnly }),
         signal
       });
     } else {
@@ -756,6 +758,7 @@
 
   async function synthesizeSelectedEngine(text, signal, opts = {}) {
     const mode = opts.forceEngine || settings.ttsEngine || 'auto';
+    if (mode === 'gemini-free') return synthesizeGeminiTts(text, signal, { ...opts, freeTierOnly: true });
     if (mode === 'gemini-tts') return synthesizeGeminiTts(text, signal, opts);
     if (mode === 'gemini-then-chirp3') {
       try {
@@ -781,6 +784,9 @@
    * slice with the same engine & voice, and stitches them into one continuous audio blob.
    */
   async function synthesizeClip(text, signal, opts = {}) {
+    if (opts.forceEngine === 'gemini-free' || settings.ttsEngine === 'gemini-free') {
+      opts = { ...opts, freeTierOnly: true };
+    }
     const slices = Core.splitForSingleTtsRequest(text, Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS);
     if (slices.length <= 1) {
       return synthesizeSelectedEngine(slices[0] || text, signal, opts);
@@ -1873,6 +1879,7 @@
           <div class="vai-field">
             <label for="vai-set-engine">محرك القراءة الصوتية</label>
             <select id="vai-set-engine">
+              <option value="gemini-free">Gemini TTS — المشاريع المجانية فقط (دون بديل مدفوع)</option>
               <option value="auto">تلقائي: Chirp 3 HD ثم WaveNet (يتوقف عند نفاد الحصتين)</option>
               <option value="gemini-then-chirp3">تلقائي: Gemini TTS ثم Chirp 3 HD</option>
               <option value="chirp3">Google Cloud Chirp 3: HD فقط</option>
@@ -1881,7 +1888,7 @@
             </select>
           </div>
           <div class="vai-field">
-            <label for="vai-set-voice">صوت القراءة العربية (Chirp 3: HD)</label>
+            <label for="vai-set-voice">صوت القراءة العربية</label>
             <select id="vai-set-voice">${Core.CHIRP3_VOICES.map(v => `<option value="${v.id}">${v.label}</option>`).join('')}</select>
           </div>
           <div class="vai-field">
@@ -2228,13 +2235,17 @@
     const fmt = n => Number(n || 0).toLocaleString('en-US');
     const bypassed = Boolean(settings.bypassDailyCap);
     const remoteUsage = remoteStatus?.usage;
-    const usingGeminiTts = settings.ttsEngine === 'gemini-tts';
+    const usingGeminiTts = ['gemini-tts', 'gemini-free'].includes(settings.ttsEngine);
+    elChirpBar.hidden = settings.ttsEngine === 'gemini-free';
 
     if (usingGeminiTts && remoteUsage) {
-      const used = Number(remoteUsage.geminiTtsDailyRequests) || 0;
+      const isFree = settings.ttsEngine === 'gemini-free';
+      const used = Number(isFree ? remoteUsage.geminiFreeTtsDailyRequests : remoteUsage.geminiTtsDailyRequests) || 0;
       const cap = Number(remoteUsage.geminiTtsDailyCap) || 30;
       const pct = Math.min(100, Math.round((used / Math.max(1, cap)) * 100));
-      elChirpQuotaText.textContent = remoteStatus?.audioDailyLimitEnabled === false
+      elChirpQuotaText.textContent = isFree
+        ? `Gemini المجاني: ${remoteStatus?.geminiTtsAccounts?.projectCount || 0} مشروع — ${fmt(used)} محاولة اليوم؛ حدود Google مستقلة لكل مشروع`
+        : remoteStatus?.audioDailyLimitEnabled === false
         ? `Gemini TTS اليوم: ${used} طلب — دون حد يومي داخل التطبيق`
         : bypassed
         ? `Gemini TTS اليوم: ${used} صفحة (الحد اليومي مفتوح)`
@@ -2520,6 +2531,7 @@
       const monthlyReset = new Date(Date.UTC(new Date(now.getTime() - 8 * 3600000).getUTCFullYear(), new Date(now.getTime() - 8 * 3600000).getUTCMonth() + 1, 1, 8));
       return { usage: usage || null, local, updatedAt: remoteStatusAt, stale: remoteStatusError || !remoteStatusAt || Date.now() - remoteStatusAt > 120000,
         persistent: remoteStatus?.kvPersistent === true, configured: remoteStatus?.secretsConfigured || null,
+        geminiFree: remoteStatus?.geminiTtsAccounts || null, freeGeminiSelected: settings.ttsEngine === 'gemini-free',
         audioDailyLimitEnabled: remoteStatus?.audioDailyLimitEnabled !== false, bypassDaily: true, dailyReset: dailyReset.toISOString(), monthlyReset: monthlyReset.toISOString(),
         batch: { running: batchState.running, total: batchState.totalParts, completed: batchState.completedParts, generated: batchState.newlyConverted, current: batchState.currentLabel } };
     },
