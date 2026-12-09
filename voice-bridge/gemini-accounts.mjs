@@ -42,11 +42,39 @@ export function geminiQuota(env, projectId) {
   if (!env.AUDIO_QUOTA) throw new Error('Gemini request tracking unavailable.');
   return env.AUDIO_QUOTA.get(env.AUDIO_QUOTA.idFromName(`gemini-free:${projectId}`));
 }
+function geminiSelector(env) {
+  if (!env.AUDIO_QUOTA) throw new Error('Gemini selection unavailable.');
+  return env.AUDIO_QUOTA.get(env.AUDIO_QUOTA.idFromName('gemini-free-selection'));
+}
+async function identifiedAccounts(accounts) {
+  return Promise.all(accounts.map(async account => {
+    const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(account.apiKey));
+    return { ...account, id: [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, '0')).join('') };
+  }));
+}
+async function selectAccount(selector, accounts, rejection = {}) {
+  const response = await selector.fetch('https://quota/gemini/select', {
+    method: 'POST', body: JSON.stringify({ accounts: accounts.map(({id, projectId}) => ({id, projectId})), ...rejection })
+  });
+  if (!response.ok) throw new Error('Gemini selection unavailable.');
+  const selected = await response.json();
+  if (!accounts.some(account => account.id === selected.id)) throw new Error('Invalid Gemini selection.');
+  return selected;
+}
 export async function freeGeminiStatus(env) {
   let accounts;
   try { accounts = geminiAccounts(env); } catch { return { configured: false, configurationError: true, keyCount: 0, projectCount: 0, projects: [] }; }
   let displayNames = {};
   try { displayNames = JSON.parse(env.GEMINI_TTS_ACCOUNT_NAMES || '{}') || {}; } catch { /* A display label must not interrupt speech. */ }
+  let activeProjectId = null;
+  try {
+    const response = await geminiSelector(env).fetch('https://quota/gemini/selection');
+    if (response.ok) {
+      const active = await response.json();
+      const identities = await identifiedAccounts(accounts);
+      activeProjectId = identities.some(account => account.id === active?.id) ? active.projectId : accounts[0]?.projectId || null;
+    }
+  } catch { /* No confirmed selection. */ }
   const projects = [];
   for (const projectId of new Set(accounts.map(item => item.projectId))) {
     const members = accounts.filter(item => item.projectId === projectId);
@@ -60,6 +88,7 @@ export async function freeGeminiStatus(env) {
     projects.push({ projectId, accountNames, keyCount: members.length, declaredFreeTier: true, dailyRequestLimit: members[0].dailyRequestLimit, requestsPerMinute: members[0].requestsPerMinute, usage });
   }
   return { configured: accounts.length > 0, configurationError: false, keyCount: accounts.length, projectCount: projects.length,
+    switchPolicy: 'provider-rejection-only', activeProjectId,
     model: FREE_GEMINI_TTS_MODEL, dailyReset: new Date(geminiResetAt()).toISOString(),
     trackingReady: projects.length > 0 && projects.every(item => item.usage), projects };
 }
@@ -67,16 +96,24 @@ export async function synthesizeFreeGemini(text, voiceName, env) {
   let accounts;
   try { accounts = geminiAccounts(env); } catch { return { status: 503, error: 'Invalid free Gemini accounts configuration.' }; }
   if (!accounts.length) return { status: 503, error: 'No free Gemini TTS projects configured. Add a key from a project without billing.' };
-  const skipped = new Set();
-  let failure = { status: 429, error: 'Free Gemini TTS projects are temporarily unavailable or have reached their request limits.' };
-  for (const account of accounts) {
-    if (skipped.has(account.projectId)) continue;
+  let selector, selection;
+  try {
+    accounts = await identifiedAccounts(accounts);
+    selector = geminiSelector(env);
+    selection = await selectAccount(selector, accounts);
+  } catch { return { status: 503, error: 'Free Gemini account selection unavailable; synthesis blocked.' }; }
+  const attempted = new Set(), rejectedProjects = new Set();
+  let failure = { status: 429, error: 'Free Gemini TTS projects rejected the request.' };
+  while (attempted.size < accounts.length) {
+    const account = accounts.find(item => item.id === selection.id);
+    if (!account || attempted.has(account.id) || rejectedProjects.has(account.projectId)) return failure;
+    attempted.add(account.id);
     let quota, reservation;
     try {
       quota = geminiQuota(env, account.projectId);
-      reservation = await quota.fetch('https://quota/gemini/reserve', { method: 'POST', body: JSON.stringify({ chars: text.length, dailyLimit: account.dailyRequestLimit, rpm: account.requestsPerMinute }) });
+      // These counters observe attempts; Google alone decides whether to refuse.
+      reservation = await quota.fetch('https://quota/gemini/reserve', { method: 'POST', body: JSON.stringify({ chars: text.length, observeOnly: true }) });
     } catch { return { status: 503, error: 'Free Gemini request tracking unavailable; synthesis blocked.' }; }
-    if (reservation.status === 429) { skipped.add(account.projectId); continue; }
     if (!reservation.ok) return { status: 503, error: 'Free Gemini request tracking unavailable; synthesis blocked.' };
     let response, data;
     try {
@@ -85,26 +122,34 @@ export async function synthesizeFreeGemini(text, voiceName, env) {
         body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } } } }),
         signal: AbortSignal.timeout(40000)
       });
-      data = await response.json();
     } catch { return { status: 504, error: 'Free Gemini TTS response failed or timed out. Retry later.' }; }
+    try { data = await response.json(); } catch {
+      if (response.ok) return { status: 502, error: 'Invalid free Gemini TTS response.' };
+      data = {}; // An explicit non-JSON error response is still a provider refusal.
+    }
     if (response.ok) {
       if (!data?.candidates?.[0]?.content?.parts?.some(part => part.inlineData?.data)) return { status: 502, error: 'No audio returned from free Gemini TTS.' };
       return { data, model: FREE_GEMINI_TTS_MODEL, status: 200 };
     }
     // Never return provider messages: they may include credentials or user text.
     failure = { status: response.status, error: 'Free Gemini TTS rejected the request for the configured projects.' };
-    const daily = /per.?day|daily/i.test(JSON.stringify(data?.error || {}));
-    const seconds = Number(response.headers.get('retry-after'));
-    const cooldownUntil = daily ? geminiResetAt() : Date.now() + (Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 86400) : 60) * 1000;
     if (response.status === 429 || response.status >= 500) {
-      skipped.add(account.projectId);
+      rejectedProjects.add(account.projectId);
+      const daily = /per.?day|daily/i.test(JSON.stringify(data?.error || {}));
+      const seconds = Number(response.headers.get('retry-after'));
+      const until = daily ? geminiResetAt() : Date.now() + (Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 86400) : 60) * 1000;
       try {
-        const saved = await quota.fetch('https://quota/gemini/cooldown', { method: 'POST', body: JSON.stringify({ until: cooldownUntil }) });
+        const saved = await quota.fetch('https://quota/gemini/cooldown', { method: 'POST', body: JSON.stringify({ until }) });
         if (!saved.ok) throw new Error('Tracking unavailable');
       } catch { return { status: 503, error: 'Free Gemini request tracking unavailable; synthesis blocked.' }; }
     }
-    if ([400, 401, 403, 429].includes(response.status) || response.status >= 500) continue;
-    return failure;
+    const position = accounts.findIndex(item => item.id === account.id);
+    const candidates = [...accounts.slice(position + 1), ...accounts.slice(0, position)];
+    const next = candidates.find(item => !attempted.has(item.id) && !rejectedProjects.has(item.projectId));
+    if (!next) return failure;
+    try {
+      selection = await selectAccount(selector, accounts, { rejectedId: account.id, expectedGeneration: selection.generation, nextId: next.id });
+    } catch { return { status: 503, error: 'Free Gemini account selection unavailable; synthesis blocked.' }; }
   }
   return failure;
 }

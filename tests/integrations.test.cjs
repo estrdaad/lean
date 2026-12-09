@@ -39,8 +39,8 @@ test('free Gemini projects show tracked attempts without inventing a remaining G
  const {get}=await run(async()=>({ok:true,json:async()=>free}));
  assert.match(get('gemini-free-status').textContent,/مشروع مستقل/);
  assert.match(get('gemini-free-balances').textContent,/حصة Google المتبقية غير معروفة/);
- assert.match(get('gemini-free-balances').textContent,/إعادة المحاولة بعد/);
- assert.match(get('gemini-free-balances').textContent,/سقف محلي/);
+ assert.match(get('gemini-free-balances').textContent,/موعد اقترحه آخر رفض/);
+ assert.match(get('gemini-free-balances').textContent,/الحد المسجّل/);
 });
 
 test('account cards show configured display names once per project without publishing extra credential fields',async()=>{
@@ -51,4 +51,12 @@ test('account cards show configured display names once per project without publi
  assert.equal(cards[0].children[1].textContent,name);
  assert.equal(cards[0].children[1].innerHTML,undefined);
  assert.equal(cards[0].dataset.projectId,'first-project');
+});
+
+test('account cards identify the selected project and describe refusal-only switching',async()=>{
+ const data={...status,geminiTtsAccounts:{configured:true,trackingReady:true,keyCount:2,projectCount:2,activeProjectId:'second-project',projects:[{projectId:'first-project',accountNames:['الأول'],usage:{requests:20,cooldownUntil:Date.now()+60000}},{projectId:'second-project',accountNames:['الثاني'],usage:{requests:1,cooldownUntil:0}}]}};
+ const {get}=await run(async()=>({ok:true,json:async()=>data}));
+ const cards=get('gemini-account-list').children;
+ assert.equal(cards[0].dataset.active,'false');assert.equal(cards[1].dataset.active,'true');
+ assert.match(get('gemini-free-status').textContent,/التبديل بعد رفض Google فقط/);
 });

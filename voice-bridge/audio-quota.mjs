@@ -31,6 +31,7 @@ export class AudioQuota {
     return Response.json({ allowed }, { status: allowed ? 200 : 429 });
   }
   async geminiRequest(request, url) {
+    if (['/gemini/select', '/gemini/selection'].includes(url.pathname)) return this.geminiSelection(request, url);
     const now = Date.now(), day = geminiDayKey(now);
     const key = `gemini:${day}`, minute = Math.floor(now / 60000);
     if (request.method === 'GET' && url.pathname === '/gemini/status') {
@@ -51,16 +52,40 @@ export class AudioQuota {
       return Response.json({ saved: true });
     }
     if (url.pathname !== '/gemini/reserve') return new Response('Not found', { status: 404 });
-    const { chars, dailyLimit, rpm } = body;
+    const { chars, dailyLimit, rpm, observeOnly } = body;
     if (!Number.isInteger(chars) || chars < 1 || chars > 2200 || [dailyLimit, rpm].some(limit => limit != null && (!Number.isSafeInteger(limit) || limit <= 0))) return new Response('Invalid limits', { status: 400 });
     const allowed = await this.storage.transaction(async tx => {
       const state = await tx.get(key) || {};
       const requests = state.requests || 0;
       const minuteRequests = state.minute === minute ? state.minuteRequests || 0 : 0;
-      if ((state.cooldownUntil || 0) > now || (dailyLimit != null && requests >= dailyLimit) || (rpm != null && minuteRequests >= rpm)) return false;
+      if (observeOnly !== true && ((state.cooldownUntil || 0) > now || (dailyLimit != null && requests >= dailyLimit) || (rpm != null && minuteRequests >= rpm))) return false;
       await tx.put(key, { ...state, requests: requests + 1, chars: (state.chars || 0) + chars, minute, minuteRequests: minuteRequests + 1 });
       return true;
     });
     return Response.json({ allowed }, { status: allowed ? 200 : 429 });
+  }
+  async geminiSelection(request, url) {
+    if (request.method === 'GET' && url.pathname === '/gemini/selection') return Response.json(await this.storage.get('gemini-selection') || null);
+    if (request.method !== 'POST' || url.pathname !== '/gemini/select') return new Response('Method not allowed', { status: 405 });
+    let body;
+    try { body = await request.json(); } catch { return new Response('Invalid JSON', { status: 400 }); }
+    const { accounts, rejectedId, expectedGeneration, nextId } = body;
+    if (!Array.isArray(accounts) || !accounts.length || accounts.some(account => !/^[a-f0-9]{64}$/.test(account?.id || '') || !/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(account?.projectId || ''))) return new Response('Invalid accounts', { status: 400 });
+    if (rejectedId != null && (!accounts.some(account => account.id === rejectedId) || !accounts.some(account => account.id === nextId) || !Number.isSafeInteger(expectedGeneration))) return new Response('Invalid rejection', { status: 400 });
+    const selected = await this.storage.transaction(async tx => {
+      let current = await tx.get('gemini-selection');
+      if (!current || !accounts.some(account => account.id === current.id)) {
+        current = { ...accounts[0], generation: (current?.generation || 0) + 1 };
+        await tx.put('gemini-selection', current);
+      }
+      // Only a refusal for the current selection may advance it. Late responses
+      // from concurrent requests must never revert a newer selection.
+      if (rejectedId === current.id && expectedGeneration === current.generation && nextId !== current.id) {
+        current = { ...accounts.find(account => account.id === nextId), generation: current.generation + 1 };
+        await tx.put('gemini-selection', current);
+      }
+      return current;
+    });
+    return Response.json(selected);
   }
 }

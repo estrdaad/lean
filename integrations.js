@@ -20,6 +20,7 @@
     for (const project of projects) {
       const card = document.createElement('article'); card.className = 'card';
       card.dataset.projectId = project.projectId;
+      card.dataset.active = String(free.activeProjectId === project.projectId);
       const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = 'Gemini TTS · مشروع مجاني مضاف';
       const title = document.createElement('h3'); title.className = 'account-name';
       title.textContent = project.accountNames?.length ? project.accountNames.join(' / ') : 'حساب Gemini غير مسمى';
@@ -31,10 +32,11 @@
       };
       row('المشروع', project.projectId, true);
       row('المفاتيح', fmt(project.keyCount || 1));
-      row('سقف اليوم', project.dailyRequestLimit == null ? 'غير مضبوط؛ راجع AI Studio' : `${fmt(project.dailyRequestLimit)} طلبًا`);
-      row('سقف الدقيقة', project.requestsPerMinute == null ? 'غير مضبوط؛ راجع AI Studio' : `${fmt(project.requestsPerMinute)} طلبات`);
+      row('حد اليوم المسجّل', project.dailyRequestLimit == null ? 'غير مضبوط؛ راجع AI Studio' : `${fmt(project.dailyRequestLimit)} طلبًا`);
+      row('حد الدقيقة المسجّل', project.requestsPerMinute == null ? 'غير مضبوط؛ راجع AI Studio' : `${fmt(project.requestsPerMinute)} طلبات`);
       row('محاولات اليوم', project.usage ? fmt(project.usage.requests) : 'غير معروفة');
-      row('حالة العداد', stale ? 'بيانات قديمة؛ حدّث الصفحة' : !project.usage ? 'تعذر التحقق' : project.usage.cooldownUntil > Date.now() ? `انتظار حتى ${date(project.usage.cooldownUntil)}` : 'متاح');
+      row('الاستخدام', !free.activeProjectId ? 'لم يُحدّد الحساب الحالي' : free.activeProjectId === project.projectId ? 'الحساب الحالي' : 'حساب احتياطي');
+      row('حالة العداد', stale ? 'بيانات قديمة؛ حدّث الصفحة' : !project.usage ? 'تعذر التحقق' : 'متاح');
       card.append(tag, title, details); list.append(card);
     }
   }
@@ -58,8 +60,8 @@
     $('tts-accounts-balances').textContent = accounts?.groups.map(group => `${group.id}: ${group.quotaProtectionReady ? `Chirp ${fmt(Math.max(0, group.chirpMonthlyCap-group.chirpMonthlyChars))} حرف متبقٍ، وWaveNet ${fmt(Math.max(0, group.wavenetMonthlyCap-group.wavenetMonthlyChars))} حرف متبقٍ` : 'تعذر التحقق من الحصة'}`).join(' · ') || '';
     const free = data.geminiTtsAccounts;
     renderFreeAccounts(free, stale);
-    $('gemini-free-status').textContent = free?.configurationError ? 'تعذر قراءة إعداد مفاتيح Gemini المجانية؛ التوليد الجديد متوقف.' : free?.configured ? `${stale ? 'عند آخر رصد: ' : ''}${fmt(free.keyCount)} مفتاح في ${fmt(free.projectCount)} مشروع مستقل. ${free.trackingReady ? 'عدادات المحاولات متاحة.' : 'تعذر التحقق من بعض العدادات.'}` : 'لم تُضف مفاتيح Gemini مجانية إلى الخادم بعد.';
-    $('gemini-free-balances').textContent = free?.projects?.map(project => `${project.accountNames?.join(' / ') || project.projectId}: ${project.usage ? `${fmt(project.usage.requests)} محاولة اليوم${project.dailyRequestLimit == null ? '؛ حصة Google المتبقية غير معروفة' : `، من سقف محلي ${fmt(project.dailyRequestLimit)}`}${project.usage.cooldownUntil > Date.now() ? `؛ إعادة المحاولة بعد ${date(project.usage.cooldownUntil)}` : ''}` : 'العداد غير متاح'}`).join(' · ') || '';
+    $('gemini-free-status').textContent = free?.configurationError ? 'تعذر قراءة إعداد مفاتيح Gemini المجانية؛ التوليد الجديد متوقف.' : free?.configured ? `${stale ? 'عند آخر رصد: ' : ''}${fmt(free.keyCount)} مفتاح في ${fmt(free.projectCount)} مشروع مستقل. ${free.trackingReady ? 'عدادات المحاولات متاحة؛ التبديل بعد رفض Google فقط.' : 'تعذر التحقق من بعض العدادات.'}` : 'لم تُضف مفاتيح Gemini مجانية إلى الخادم بعد.';
+    $('gemini-free-balances').textContent = free?.projects?.map(project => `${project.accountNames?.join(' / ') || project.projectId}: ${project.usage ? `${fmt(project.usage.requests)} محاولة اليوم${project.dailyRequestLimit == null ? '؛ حصة Google المتبقية غير معروفة' : `، والحد المسجّل ${fmt(project.dailyRequestLimit)}`}${project.usage.cooldownUntil > Date.now() ? `؛ موعد اقترحه آخر رفض من Google: ${date(project.usage.cooldownUntil)}` : ''}` : 'العداد غير متاح'}`).join(' · ') || '';
     $('gemini-usage').textContent = `عبر الوسيط اليوم: ${fmt(data.usage.geminiDailyRequests)} طلب مناقشة، و${fmt(data.usage.geminiTtsDailyRequests)} طلب صوت بالمفتاح السابق، و${data.usage.geminiFreeTtsDailyRequests == null ? "عدد غير معروف من" : fmt(data.usage.geminiFreeTtsDailyRequests)} محاولة صوت بالمشاريع المجانية. هذه أعداد طلبات ومحاولات، وليست تكاليف أو إجمالي استخدام AI Studio.`;
     $('storage-status').textContent = `${stale ? 'عند آخر رصد: ' : ''}عدادات KV ${data.kvPersistent ? 'دائمة' : 'غير مؤكدة'}؛ ذاكرة الصوت ${data.audioCachePersistent ? 'دائمة' : 'غير مؤكدة'}. الحجم وعدد عمليات التخزين غير مقاسين هنا.`;
   }
