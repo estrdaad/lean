@@ -1,4 +1,5 @@
 import { googleBillingMonthKey } from './audio-quota.mjs';
+import { ttsAccounts, ttsQuotaName, ttsCounterKey, ttsMonthlyCap } from './tts-accounts.mjs';
 export { AudioQuota } from './audio-quota.mjs';
 /**
  * Zero-cost Cloudflare Worker proxy for:
@@ -9,8 +10,6 @@ export { AudioQuota } from './audio-quota.mjs';
  * caches MP3 responses on Cloudflare Edge Cache, and locks down CORS origins.
  */
 
-const WAVENET_MONTHLY_CAP = 3600000;
-const SAFE_MONTHLY_CHARS = 900000; // < 1,000,000 Chirp 3 HD free monthly tier
 const SAFE_DAILY_CHARS = 30000;
 const SAFE_GEMINI_DAILY_REQ = 20;
 const SAFE_GEMINI_TTS_DAILY_REQ = 30;
@@ -211,10 +210,6 @@ async function sha256Hex(str) {
 }
 
 export async function handleTts(request, env, cors, ctx) {
-  if (!env.GOOGLE_TTS_API_KEY) {
-    // Never switch to a potentially billable Gemini model implicitly.
-    return jsonResp({ error: 'GOOGLE_TTS_API_KEY secret is not configured.' }, 503, cors);
-  }
   let body;
   try { body = await request.json(); } catch { return jsonResp({ error: 'Invalid JSON.' }, 400, cors); }
 
@@ -282,54 +277,63 @@ export async function handleTts(request, env, cors, ctx) {
     return driveResp;
   }
 
-  // Enforce hard $0.00/month limits BEFORE calling Google
-  const monthKey = `${isWaveNet ? 'wavenet' : 'tts'}:m:${googleBillingMonthKey()}`;
-  const dayKey = `${isWaveNet ? 'wavenet' : 'tts'}:d:${utcDayKey()}`;
-  const monthlyCap = isWaveNet ? Math.min(WAVENET_MONTHLY_CAP, Number(env.WAVENET_MONTHLY_CAP) || WAVENET_MONTHLY_CAP) : Math.min(SAFE_MONTHLY_CHARS, Number(env.CHIRP_MONTHLY_CAP) || SAFE_MONTHLY_CHARS);
+  let accounts;
+  try { accounts = ttsAccounts(env); }
+  catch { return jsonResp({ error: 'Invalid TTS accounts configuration.' }, 503, cors); }
+  if (!accounts.length) return jsonResp({ error: 'Google TTS credentials are not configured.' }, 503, cors);
+
+  const monthlyCap = ttsMonthlyCap(env, engine);
   const dailyCap = Math.min(monthlyCap, Number(env.CHIRP_DAILY_CAP) || SAFE_DAILY_CHARS);
-
-  const [usedMonth, usedDay] = await Promise.all([getCounter(env, monthKey), getCounter(env, dayKey)]);
-  if (usedMonth + text.length > monthlyCap) {
-    return jsonResp({ error: `Monthly zero-cost ${engine} cap reached.`, remainingMonthly: Math.max(0, monthlyCap - usedMonth) }, 429, cors);
-  }
-  if (env.AUDIO_DAILY_LIMIT_DISABLED !== 'true' && body.bypassDailyCap !== true && usedDay + text.length > dailyCap) {
-    return jsonResp({ error: 'Daily zero-cost Chirp 3 HD cap reached.', remainingDaily: Math.max(0, dailyCap - usedDay) }, 429, cors);
-  }
-
-  // Reserve BEFORE synthesis, atomically across devices/isolates. Failed requests
-  // retain their reservation: uncertain provider usage must never be undercounted.
-  if (!env.AUDIO_QUOTA) return jsonResp({ error: 'Audio quota protection unavailable; synthesis blocked.' }, 503, cors);
-  let reservation;
-  try {
-    reservation = await env.AUDIO_QUOTA.get(env.AUDIO_QUOTA.idFromName('google-tts')).fetch('https://quota/reserve', {
-      method: 'POST', body: JSON.stringify({ engine, chars: text.length, month: googleBillingMonthKey(), seed: usedMonth, cap: monthlyCap })
-    });
-  } catch { return jsonResp({ error: 'Audio quota protection unavailable; synthesis blocked.' }, 503, cors); }
-  if (!reservation.ok) return jsonResp({ error: `Monthly zero-cost ${engine} cap reached or quota unavailable.` }, reservation.status, cors);
-
-  const upstream = await fetch(
-    `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(env.GOOGLE_TTS_API_KEY)}`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        input: { text },
-        voice: { languageCode: 'ar-XA', name: voice },
-        audioConfig: { audioEncoding: 'MP3', speakingRate }
-      })
+  const skippedGroups = new Set(), skippedProjects = new Set();
+  let failure = { error: `Monthly zero-cost ${engine} cap reached for all configured accounts.`, status: 429 };
+  let data;
+  for (const account of accounts) {
+    if (skippedGroups.has(account.quotaGroup) || skippedProjects.has(account.projectId)) continue;
+    const monthKey = ttsCounterKey(account.quotaGroup, engine, 'm', googleBillingMonthKey());
+    const dayKey = ttsCounterKey(account.quotaGroup, engine, 'd', utcDayKey());
+    const [usedMonth, usedDay] = await Promise.all([getCounter(env, monthKey), getCounter(env, dayKey)]);
+    if (usedMonth + text.length > monthlyCap) { skippedGroups.add(account.quotaGroup); continue; }
+    if (env.AUDIO_DAILY_LIMIT_DISABLED !== 'true' && body.bypassDailyCap !== true && usedDay + text.length > dailyCap) {
+      skippedGroups.add(account.quotaGroup);
+      failure = { error: 'Daily zero-cost TTS cap reached.', status: 429 };
+      continue;
     }
-  );
-  if (!upstream.ok) {
-    return jsonResp({ error: 'Upstream Google TTS error', status: upstream.status }, upstream.status, cors);
+    // Atomic per billing group. Retain reservations even when Google fails.
+    if (!env.AUDIO_QUOTA) return jsonResp({ error: 'Audio quota protection unavailable; synthesis blocked.' }, 503, cors);
+    let reservation;
+    try {
+      reservation = await env.AUDIO_QUOTA.get(env.AUDIO_QUOTA.idFromName(ttsQuotaName(account.quotaGroup))).fetch('https://quota/reserve', {
+        method: 'POST', body: JSON.stringify({ engine, chars: text.length, month: googleBillingMonthKey(), seed: usedMonth, cap: monthlyCap })
+      });
+    } catch { return jsonResp({ error: 'Audio quota protection unavailable; synthesis blocked.' }, 503, cors); }
+    if (reservation.status === 429) { skippedGroups.add(account.quotaGroup); continue; }
+    if (!reservation.ok) return jsonResp({ error: 'Audio quota protection unavailable; synthesis blocked.' }, 503, cors);
+
+    let upstream;
+    try {
+      upstream = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(account.apiKey)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ input: { text }, voice: { languageCode: 'ar-XA', name: voice }, audioConfig: { audioEncoding: 'MP3', speakingRate } }),
+        signal: AbortSignal.timeout(40000)
+      });
+    } catch {
+      // Do not multiply uncertain synthesis calls on network failure/timeouts.
+      return jsonResp({ error: 'Google TTS request timed out or could not connect.' }, 504, cors);
+    }
+    if (!upstream.ok) {
+      failure = { error: 'Upstream Google TTS error for configured accounts.', status: upstream.status };
+      // A bad key can be replaced within a project; rate limits affect the project.
+      if (upstream.status === 429 || upstream.status >= 500) skippedProjects.add(account.projectId);
+      if ([401, 403, 429].includes(upstream.status) || upstream.status >= 500) continue;
+      return jsonResp(failure, upstream.status, cors);
+    }
+    try { data = await upstream.json(); } catch { return jsonResp({ error: 'Invalid Google TTS response.' }, 502, cors); }
+    if (!data.audioContent) return jsonResp({ error: 'No audio returned.' }, 502, cors);
+    await Promise.all([addCounter(env, monthKey, text.length, 35 * 86400), addCounter(env, dayKey, text.length, 2 * 86400)]);
+    break;
   }
-
-  const data = await upstream.json();
-  if (!data.audioContent) return jsonResp({ error: 'No audio returned.' }, 502, cors);
-
-  await Promise.all([
-    addCounter(env, monthKey, text.length, 35 * 86400),
-    addCounter(env, dayKey, text.length, 2 * 86400)
-  ]);
+  if (!data) return jsonResp(failure, failure.status, cors);
 
   const bin = atob(data.audioContent);
   const bytes = new Uint8Array(bin.length);
@@ -611,6 +615,38 @@ async function handleAudioCacheStatus(request, env, cors) {
   return jsonResp({ available: true, cached }, 200, cors);
 }
 
+async function ttsAccountStatus(env) {
+  let accounts, configurationError = false;
+  try { accounts = ttsAccounts(env); } catch { accounts = []; configurationError = true; }
+  const groups = [...new Set(accounts.map(account => account.quotaGroup))];
+  if (!groups.length) groups.push('default');
+  const balances = [];
+  // Bound concurrent Durable Object reads without imposing a configured key limit.
+  for (const id of groups) {
+    let reserved = null;
+    if (env.AUDIO_QUOTA) {
+      try {
+        const response = await env.AUDIO_QUOTA.get(env.AUDIO_QUOTA.idFromName(ttsQuotaName(id))).fetch(`https://quota/status?month=${googleBillingMonthKey()}`);
+        if (response.ok) reserved = await response.json();
+      } catch { /* Readable status; generation still fails closed. */ }
+    }
+    const [chirp, wave, daily] = await Promise.all([
+      getCounter(env, ttsCounterKey(id, 'chirp3', 'm', googleBillingMonthKey())),
+      getCounter(env, ttsCounterKey(id, 'wavenet', 'm', googleBillingMonthKey())),
+      getCounter(env, ttsCounterKey(id, 'chirp3', 'd', utcDayKey()))
+    ]);
+    const groupAccounts = accounts.filter(account => account.quotaGroup === id);
+    balances.push({ id, projectIds: [...new Set(groupAccounts.map(account => account.projectId))], keyCount: groupAccounts.length,
+      quotaProtectionReady: Boolean(reserved),
+      chirpMonthlyChars: Math.max(chirp, reserved?.chirp3 || 0), wavenetMonthlyChars: Math.max(wave, reserved?.wavenet || 0),
+      chirpMonthlyCap: ttsMonthlyCap(env, 'chirp3'), wavenetMonthlyCap: ttsMonthlyCap(env, 'wavenet'), chirpDailyChars: daily });
+  }
+  const sum = field => balances.reduce((total, group) => total + group[field], 0);
+  return { keyCount: accounts.length, projectCount: new Set(accounts.map(account => account.projectId)).size,
+    configurationError, groups: balances, quotaProtectionReady: !configurationError && balances.every(group => group.quotaProtectionReady),
+    usage: Object.fromEntries(['chirpMonthlyChars', 'wavenetMonthlyChars', 'chirpMonthlyCap', 'wavenetMonthlyCap', 'chirpDailyChars'].map(field => [field, sum(field)])) };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const cors = corsHeaders(request, env);
@@ -621,37 +657,24 @@ export default {
     if (request.method === 'POST' && url.pathname === '/tts-gemini') return handleGeminiTts(request, env, cors, ctx);
     if (request.method === 'POST' && url.pathname === '/discuss') return handleDiscuss(request, env, cors);
     if (request.method === 'GET' && url.pathname === '/status') {
-      const [usedMonth, usedDay, usedGemini, usedGeminiTts] = await Promise.all([
-        getCounter(env, `tts:m:${googleBillingMonthKey()}`),
-        getCounter(env, `tts:d:${utcDayKey()}`),
-        getCounter(env, `gemini:d:${utcDayKey()}`),
-        getCounter(env, `gemini_tts:d:${utcDayKey()}`)
+      const [accounts, usedGemini, usedGeminiTts] = await Promise.all([
+        ttsAccountStatus(env), getCounter(env, `gemini:d:${utcDayKey()}`), getCounter(env, `gemini_tts:d:${utcDayKey()}`)
       ]);
-      let protectedUsage = null;
-      if (env.AUDIO_QUOTA) {
-        try {
-          const res = await env.AUDIO_QUOTA.get(env.AUDIO_QUOTA.idFromName('google-tts')).fetch(`https://quota/status?month=${googleBillingMonthKey()}`);
-          if (res.ok) protectedUsage = await res.json();
-        } catch { /* Status remains readable; generation fails closed. */ }
-      }
       return jsonResp({
-        quotaProtectionReady: Boolean(protectedUsage),
+        quotaProtectionReady: accounts.quotaProtectionReady,
+        ttsAccounts: { keyCount: accounts.keyCount, projectCount: accounts.projectCount, configurationError: accounts.configurationError, groups: accounts.groups },
         status: 'ok',
         kvPersistent: Boolean(env.QUOTA_KV),
         audioCachePersistent: Boolean(getAudioKv(env)),
         driveArchiveConfigured: isDriveArchiveConfigured(env),
         audioDailyLimitEnabled: env.AUDIO_DAILY_LIMIT_DISABLED !== 'true',
         secretsConfigured: {
-          googleTts: Boolean(env.GOOGLE_TTS_API_KEY),
+          googleTts: accounts.keyCount > 0 && !accounts.configurationError,
           gemini: Boolean(env.GEMINI_API_KEY),
           googleDrive: isDriveArchiveConfigured(env)
         },
         usage: {
-          chirpMonthlyChars: Math.max(usedMonth, protectedUsage?.chirp3 || 0),
-          wavenetMonthlyChars: protectedUsage?.wavenet || 0,
-          wavenetMonthlyCap: Math.min(WAVENET_MONTHLY_CAP, Number(env.WAVENET_MONTHLY_CAP) || WAVENET_MONTHLY_CAP),
-          chirpMonthlyCap: Math.min(SAFE_MONTHLY_CHARS, Number(env.CHIRP_MONTHLY_CAP) || SAFE_MONTHLY_CHARS),
-          chirpDailyChars: usedDay,
+          ...accounts.usage,
           chirpDailyCap: env.AUDIO_DAILY_LIMIT_DISABLED === 'true' ? null : Number(env.CHIRP_DAILY_CAP) || SAFE_DAILY_CHARS,
           geminiDailyRequests: usedGemini,
           geminiDailyCap: Number(env.GEMINI_DAILY_CAP) || SAFE_GEMINI_DAILY_REQ,

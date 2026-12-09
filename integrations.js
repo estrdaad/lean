@@ -27,6 +27,9 @@
     const reset = Date.UTC(shifted.getUTCFullYear(),shifted.getUTCMonth()+1,1,8);
     $('reset').textContent = `التجدد الشهري التالي: ${date(reset)} بتوقيت الرياض، وفق دورة تسعير قوقل (UTC−8).`;
     $('secrets').textContent = `الربط${stale ? ' عند آخر رصد' : ''}: Google TTS ${data.secretsConfigured?.googleTts ? 'مفعّل' : 'غير مفعّل'} · Gemini ${data.secretsConfigured?.gemini ? 'مفعّل' : 'غير مفعّل'}. لا تُجلب قيم المفاتيح إلى هذه الصفحة.`;
+    const accounts = data.ttsAccounts;
+    $('tts-accounts-status').textContent = accounts?.configurationError ? 'تعذر قراءة إعداد المفاتيح؛ التوليد الجديد متوقف حتى تصحيحه.' : accounts ? `${stale ? 'عند آخر رصد: ' : ''}${fmt(accounts.keyCount)} مفتاح، و${fmt(accounts.projectCount)} مشروع، و${fmt(accounts.groups.length)} مجموعة حصة. الانتقال تلقائي عند نفاد الحصة أو تعطل المفتاح.` : 'لم تصل تفاصيل المفاتيح من الوسيط بعد.';
+    $('tts-accounts-balances').textContent = accounts?.groups.map(group => `${group.id}: ${group.quotaProtectionReady ? `Chirp ${fmt(Math.max(0, group.chirpMonthlyCap-group.chirpMonthlyChars))} حرف متبقٍ، وWaveNet ${fmt(Math.max(0, group.wavenetMonthlyCap-group.wavenetMonthlyChars))} حرف متبقٍ` : 'تعذر التحقق من الحصة'}`).join(' · ') || '';
     $('gemini-usage').textContent = `عبر الوسيط اليوم: ${fmt(data.usage.geminiDailyRequests)} طلب مناقشة، و${fmt(data.usage.geminiTtsDailyRequests)} طلب توليد صوت. هذه أعداد طلبات، وليست تكاليف أو إجمالي استخدام AI Studio.`;
     $('storage-status').textContent = `${stale ? 'عند آخر رصد: ' : ''}عدادات KV ${data.kvPersistent ? 'دائمة' : 'غير مؤكدة'}؛ ذاكرة الصوت ${data.audioCachePersistent ? 'دائمة' : 'غير مؤكدة'}. الحجم وعدد عمليات التخزين غير مقاسين هنا.`;
   }

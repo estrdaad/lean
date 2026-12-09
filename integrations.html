@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>التكامل والاستخدام — مكتبة</title>
-<link rel="icon" href="vendor/reader-book.svg"><link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="integrations.css?v=20261207">
-<script src="integrations.js?v=20261207" defer></script>
+<link rel="icon" href="vendor/reader-book.svg"><link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="integrations.css?v=20261209-tts-accounts">
+<script src="integrations.js?v=20261209-tts-accounts" defer></script>
 </head>
 <body>
 <header class="top"><a class="wordmark" href="./?view=library">مكتبة</a><a href="./?view=library">العودة إلى الكتب ←</a></header>
@@ -15,10 +15,11 @@
 <div class="section-title"><div><span class="eyebrow">من وسيط المكتبة</span><h2 id="usage-title">رصيد توليد الصوت</h2></div><button id="refresh" type="button">تحديث الاستخدام</button></div>
 <p id="freshness" role="status" aria-live="polite">جارٍ التحقق من الوسيط…</p>
 <div class="grid two">
-<article class="card"><span class="tag">Google Cloud</span><h3>Chirp 3: HD</h3><p class="metric" id="chirp-remaining">—</p><p id="chirp-detail">لم يصل الاستخدام بعد.</p><progress id="chirp-progress" max="100" value="0" aria-label="الحصة المستخدمة من Chirp" hidden></progress><small>الحصة المجانية المنشورة: مليون حرف شهريًا. سقف المكتبة: 900 ألف حرف.</small></article>
-<article class="card"><span class="tag">Google Cloud</span><h3>WaveNet</h3><p class="metric" id="wave-remaining">—</p><p id="wave-detail">لم يصل الاستخدام بعد.</p><progress id="wave-progress" max="100" value="0" aria-label="الحصة المستخدمة من WaveNet" hidden></progress><small>الحصة المجانية المنشورة: 4 ملايين حرف شهريًا. سقف المكتبة: 3.6 مليون حرف.</small></article>
+<article class="card"><span class="tag">Google Cloud</span><h3>Chirp 3: HD</h3><p class="metric" id="chirp-remaining">—</p><p id="chirp-detail">لم يصل الاستخدام بعد.</p><progress id="chirp-progress" max="100" value="0" aria-label="الحصة المستخدمة من Chirp" hidden></progress><small>الحصة المجانية المنشورة: مليون حرف شهريًا. سقف المكتبة: 900 ألف حرف لكل مجموعة حصة مستقلة.</small></article>
+<article class="card"><span class="tag">Google Cloud</span><h3>WaveNet</h3><p class="metric" id="wave-remaining">—</p><p id="wave-detail">لم يصل الاستخدام بعد.</p><progress id="wave-progress" max="100" value="0" aria-label="الحصة المستخدمة من WaveNet" hidden></progress><small>الحصة المجانية المنشورة: 4 ملايين حرف شهريًا. سقف المكتبة: 3.6 مليون حرف لكل مجموعة حصة مستقلة.</small></article>
 </div>
 <div class="notice"><strong id="protection">حالة حماية الحصص غير متحققة بعد.</strong><p>هذه حجوزات الحروف التي تمر عبر وسيط المكتبة، وقد تشمل محاولات فاشلة احتياطًا. ليست إجمالي استخدام حساب قوقل، وليست فاتورة. المقاطع المحفوظة لا تستهلك حروف توليد جديدة.</p><p id="reset">موعد التجدد: —</p><p id="secrets">حالة ربط المفاتيح: —</p></div>
+<details id="tts-keys"><summary>مفاتيح Google TTS المتعددة</summary><p id="tts-accounts-status" role="status">جارٍ التحقق من المفاتيح…</p><p id="tts-accounts-balances"></p><p>يمكن إضافة مفاتيح دون حد عددي يفرضه التطبيق. تُضاف عبر إعدادات Cloudflare المحمية، وتبقى سرية على الخادم. مفاتيح المشروع نفسه تشترك في الحصة، والمشاريع التي تتشارك الرصيد المجاني تستخدم مجموعة حصة واحدة.</p><p>افتح إعدادات الوسيط ← Variables and Secrets، ثم أضف سرًا من نوع Secret اسمه <bdi>GOOGLE_TTS_ACCOUNTS</bdi> يحتوي قائمة JSON، مثل:</p><pre dir="ltr"><code>[{"projectId":"your-project-id","quotaGroup":"default","apiKey":"YOUR_API_KEY"}]</code></pre><p>لإضافة مفتاح آخر، أضف عنصرًا إلى القائمة. استخدم <bdi>default</bdi> للحصة الحالية أو المشتركة؛ اختر اسم مجموعة مختلفًا فقط لحساب فوترة ذي رصيد مستقل. المفتاح الحالي يبقى فعالًا. خزّن القائمة كاملة عند كل تعديل؛ لا تضع المفاتيح في ملفات الموقع.</p><a href="https://dash.cloudflare.com/e72f293e51d912ea1de6e89eef38ae15/workers/services/view/goog-voice-bridge/production/settings" target="_blank" rel="noopener noreferrer">إضافة المفاتيح في Cloudflare ↗</a></details>
 <details><summary>مناقشة Gemini وتوليد الصوت به</summary><p id="gemini-usage">لم يصل استخدام Gemini بعد.</p><p>الوضع التلقائي للصوت يستخدم Chirp ثم WaveNet، ويتوقف عند نفاد الحصتين. لا ينتقل تلقائيًا إلى Gemini. توليد صوت Gemini منفصل وقد يكون مدفوعًا؛ وعدّ الطلبات لا يساوي حصة مالية مجانية.</p><p><a href="https://aistudio.google.com/usage" target="_blank" rel="noopener noreferrer">استخدام Gemini</a> · <a href="https://aistudio.google.com/spend" target="_blank" rel="noopener noreferrer">الإنفاق في AI Studio</a> · <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">حدود المعدّل</a></p></details>
 </section>
 <section id="accounts" aria-labelledby="accounts-title"><div class="section-title"><div><span class="eyebrow">آخر مراجعة: 7 ديسمبر 2026</span><h2 id="accounts-title">الحسابات والمشاريع</h2></div></div>

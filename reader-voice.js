@@ -616,16 +616,8 @@
     }
 
     const bypassDaily = true; // Audio has no application daily limit; monthly guard remains.
-    const check = tracker.canSpendChirp(text.length, Date.now(), !bypassDaily);
-    if (!isWaveNet && !check.allowed) {
-      const err = new Error(
-        check.reason === 'monthly_cap'
-          ? 'تم بلوغ الحد الشهري الآمن لـ Chirp 3 HD.'
-          : 'تم بلوغ الحد اليومي الآمن لتوزيع الاستخدام على الشهر.'
-      );
-      err.code = 'QUOTA_GUARD';
-      throw err;
-    }
+    // The Worker reserves the shared account budgets atomically. A device's local
+    // history must not block another configured account with available capacity.
 
     const proxyBase = (settings.proxyUrl || '').trim().replace(/\/+$/, '');
     const apiKey = (settings.googleTtsApiKey || '').trim();
