@@ -68,3 +68,21 @@ test('Pacific daily reset follows both winter and daylight-saving time',()=>{
  assert.equal(geminiResetAt(Date.UTC(2026,11,9,12)),Date.UTC(2026,11,10,8));
  assert.equal(geminiResetAt(Date.UTC(2026,6,9,12)),Date.UTC(2026,6,10,7));
 });
+
+test('public project status exposes display names only and retains compatibility with unnamed accounts',async()=>{
+ const env=environment([{...first,accountName:'مستردم',privateNote:'do-not-expose'},second]);
+ const data=(await status(env)).geminiTtsAccounts;
+ assert.deepEqual(data.projects[0].accountNames,['مستردم']);
+ assert.deepEqual(data.projects[1].accountNames,[]);
+ assert.ok(!JSON.stringify(data).includes('first-key'));
+ assert.ok(!JSON.stringify(data).includes('do-not-expose'));
+ assert.throws(()=>geminiAccounts({GEMINI_TTS_ACCOUNTS:JSON.stringify([{...first,accountName:{apiKey:'bad'}}])}));
+});
+
+test('public name mapping supports existing secrets and malformed names do not block tracking',async()=>{
+ const env=environment([first],{GEMINI_TTS_ACCOUNT_NAMES:JSON.stringify({'project-first':'مستردم','unused-project':'unused'})});
+ assert.deepEqual((await status(env)).geminiTtsAccounts.projects[0].accountNames,['مستردم']);
+ env.GEMINI_TTS_ACCOUNT_NAMES='invalid';
+ const free=(await status(env)).geminiTtsAccounts;
+ assert.equal(free.trackingReady,true);assert.deepEqual(free.projects[0].accountNames,[]);
+});

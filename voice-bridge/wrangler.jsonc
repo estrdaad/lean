@@ -10,7 +10,8 @@
     "AUDIO_DAILY_LIMIT_DISABLED": "true",
     "CHIRP_DAILY_CAP": "30000",
     "GEMINI_DAILY_CAP": "20",
-    "GEMINI_TTS_DAILY_CAP": "30"
+    "GEMINI_TTS_DAILY_CAP": "30",
+    "GEMINI_TTS_ACCOUNT_NAMES": "{\"gen-lang-client-0837146418\":\"مستردم\",\"rev1-cb985\":\"ابوحمدان\"}"
   },
   "durable_objects": { "bindings": [{ "name": "AUDIO_QUOTA", "class_name": "AudioQuota" }] },
   "migrations": [{ "tag": "audio-quota-v1", "new_sqlite_classes": ["AudioQuota"] }],

@@ -6,9 +6,10 @@ const source=fs.readFileSync(require.resolve('../integrations.js'),'utf8');
 const status={status:'ok',quotaProtectionReady:true,secretsConfigured:{googleTts:true,gemini:true},kvPersistent:true,audioCachePersistent:true,usage:{chirpMonthlyChars:27,chirpMonthlyCap:900000,wavenetMonthlyChars:27,wavenetMonthlyCap:3600000,geminiDailyRequests:1,geminiTtsDailyRequests:0}};
 async function run(fetch,saved=null){
  const elements=new Map();
- const get=id=>{if(!elements.has(id))elements.set(id,{textContent:id.endsWith('-remaining')?'—':'',dataset:{},addEventListener(){}});return elements.get(id);};
+ const element=()=>({textContent:'',dataset:{},children:[],addEventListener(){},append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;}});
+ const get=id=>{if(!elements.has(id)){const el=element();el.textContent=id.endsWith('-remaining')?'—':'';elements.set(id,el);}return elements.get(id);};
  const stored=new Map(saved?[['reader-integrations-status-v1',JSON.stringify(saved)]]:[]);
- vm.runInNewContext(source,{document:{getElementById:get},localStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v)},navigator:{},indexedDB:{},fetch,AbortController,setTimeout:()=>1,clearTimeout(){},Intl,Date,Number,JSON,Math});
+ vm.runInNewContext(source,{document:{getElementById:get,createElement:element},localStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v)},navigator:{},indexedDB:{},fetch,AbortController,setTimeout:()=>1,clearTimeout(){},Intl,Date,Number,JSON,Math});
  await new Promise(resolve=>setImmediate(resolve));return {get,stored};
 }
 test('integration page shows live reservations as gateway scope and persists a timestamp',async()=>{
@@ -40,4 +41,14 @@ test('free Gemini projects show tracked attempts without inventing a remaining G
  assert.match(get('gemini-free-balances').textContent,/حصة Google المتبقية غير معروفة/);
  assert.match(get('gemini-free-balances').textContent,/إعادة المحاولة بعد/);
  assert.match(get('gemini-free-balances').textContent,/سقف محلي/);
+});
+
+test('account cards show configured display names once per project without publishing extra credential fields',async()=>{
+ const name='<img src=x onerror=alert(1)>';
+ const data={...status,geminiTtsAccounts:{configured:true,projects:[{projectId:'first-project',accountNames:[name],keyCount:2,dailyRequestLimit:10,requestsPerMinute:3,usage:{requests:2,cooldownUntil:0}}]}};
+ const {get}=await run(async()=>({ok:true,json:async()=>data}));
+ const cards=get('gemini-account-list').children;assert.equal(cards.length,1);
+ assert.equal(cards[0].children[1].textContent,name);
+ assert.equal(cards[0].children[1].innerHTML,undefined);
+ assert.equal(cards[0].dataset.projectId,'first-project');
 });

@@ -20,13 +20,14 @@ export function geminiAccounts(env) {
     for (const field of ['dailyRequestLimit', 'requestsPerMinute']) {
       if (entry[field] != null && (!Number.isSafeInteger(entry[field]) || entry[field] <= 0)) throw new Error('Invalid free Gemini request limits.');
     }
+    if (entry.accountName != null && (typeof entry.accountName !== 'string' || !entry.accountName.trim() || entry.accountName.length > 120)) throw new Error('Invalid Gemini account name.');
     const apiKey = entry.apiKey.trim();
     if (keys.has(apiKey)) {
       if (keys.get(apiKey) !== entry.projectId) throw new Error('Gemini key assigned to conflicting projects.');
       continue;
     }
     keys.set(apiKey, entry.projectId);
-    result.push({ projectId: entry.projectId, apiKey, dailyRequestLimit: entry.dailyRequestLimit ?? null, requestsPerMinute: entry.requestsPerMinute ?? null });
+    result.push({ projectId: entry.projectId, apiKey, accountName: entry.accountName?.trim() || null, dailyRequestLimit: entry.dailyRequestLimit ?? null, requestsPerMinute: entry.requestsPerMinute ?? null });
   }
   // All keys of a project share the strictest configured limits, never extra quota.
   for (const account of result) {
@@ -44,15 +45,19 @@ export function geminiQuota(env, projectId) {
 export async function freeGeminiStatus(env) {
   let accounts;
   try { accounts = geminiAccounts(env); } catch { return { configured: false, configurationError: true, keyCount: 0, projectCount: 0, projects: [] }; }
+  let displayNames = {};
+  try { displayNames = JSON.parse(env.GEMINI_TTS_ACCOUNT_NAMES || '{}') || {}; } catch { /* A display label must not interrupt speech. */ }
   const projects = [];
   for (const projectId of new Set(accounts.map(item => item.projectId))) {
     const members = accounts.filter(item => item.projectId === projectId);
+    const label = displayNames[projectId];
+    const accountNames = [...new Set([...members.map(account => account.accountName), typeof label === 'string' && label.trim().length <= 120 ? label.trim() : null].filter(Boolean))];
     let usage = null;
     try {
       const response = await geminiQuota(env, projectId).fetch(`https://quota/gemini/status?day=${geminiDayKey()}`);
       if (response.ok) usage = await response.json();
     } catch { /* Unknown is not zero. */ }
-    projects.push({ projectId, keyCount: members.length, declaredFreeTier: true, dailyRequestLimit: members[0].dailyRequestLimit, requestsPerMinute: members[0].requestsPerMinute, usage });
+    projects.push({ projectId, accountNames, keyCount: members.length, declaredFreeTier: true, dailyRequestLimit: members[0].dailyRequestLimit, requestsPerMinute: members[0].requestsPerMinute, usage });
   }
   return { configured: accounts.length > 0, configurationError: false, keyCount: accounts.length, projectCount: projects.length,
     model: FREE_GEMINI_TTS_MODEL, dailyReset: new Date(geminiResetAt()).toISOString(),
