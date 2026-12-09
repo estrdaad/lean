@@ -102,7 +102,7 @@
     if (!seeking) { $('seek').max = state.duration || 1; $('seek').value = state.time; }
     $('elapsed').textContent = time(state.time); $('duration').textContent = time(state.duration);
     setText($('usage-status'), state.status || 'جاهز للاستماع.');
-    setText($('status'), state.replyLoading ? 'جارٍ تحضير رد النقاش…' : state.replyPlaying ? 'جارٍ قراءة رد النقاش' : state.phase === 'error' ? 'تعذر تشغيل الصوت. أعد المحاولة.' : state.phase === 'loading' ? 'جارٍ تجهيز الصوت…' : state.playing ? 'جارٍ الاستماع' : state.paused ? 'متوقف مؤقتًا' : 'جاهز للاستماع. اضغط تشغيل للمتابعة من آخر موضع.');
+    setText($('status'), state.replyLoading ? 'جارٍ تحضير رد النقاش…' : state.replyPlaying ? 'جارٍ قراءة رد النقاش' : state.phase === 'error' ? (state.status || 'تعذر تشغيل الصوت. أعد المحاولة.') : state.phase === 'loading' ? 'جارٍ تجهيز الصوت…' : state.playing ? 'جارٍ الاستماع' : state.paused ? 'متوقف مؤقتًا' : 'جاهز للاستماع. اضغط تشغيل للمتابعة من آخر موضع.');
     const sources = { idle: 'لم يُطلب صوت بعد', checking: 'فحص المقاطع المحفوظة أولًا؛ قد يُولّد المقطع إن لم يوجد', cache: 'محفوظ على جهازك · دون تحويل جديد', 'cloud-cache': 'محفوظ على الخادم · دون تحويل جديد', network: 'صوت مولّد حديثًا · احتُسب ضمن التحويل', unknown: 'وصل الصوت؛ لم يحدد الخادم هل كان محفوظًا أم مولّدًا حديثًا' };
     setText($('source'), state.phase === 'error' && state.source === 'checking' ? 'تعذر إكمال الطلب · يمكنك إعادة المحاولة' : sources[state.source] || sources.idle);
     $('retry').hidden = state.phase !== 'error';
