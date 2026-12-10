@@ -1,3 +1,4 @@
+import { r2Budget } from './r2-audio.mjs';
 import { geminiDayKey } from './gemini-accounts.mjs';
 // Google Cloud monthly SKU tiers reset at midnight Pacific time (UTC-8).
 export function googleBillingMonthKey(now = Date.now()) {
@@ -8,6 +9,7 @@ export class AudioQuota {
   constructor(state) { this.storage = state.storage; }
   async fetch(request) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/r2/')) return r2Budget(this.storage, request);
     if (url.pathname.startsWith('/gemini/')) return this.geminiRequest(request, url);
     const caps = { chirp3: 900000, wavenet: 3600000 };
     if (request.method === 'GET') {
@@ -38,11 +40,17 @@ export class AudioQuota {
       if (url.searchParams.get('day') !== day) return new Response('Invalid day', { status: 400 });
       const state = await this.storage.get(key) || {};
       return Response.json({ day, requests: state.requests || 0, chars: state.chars || 0,
+        successfulRequests: state.providerResultsTracked ? state.successfulRequests || 0 : null, providerResultsTracked: state.providerResultsTracked || 0, lastProviderResult: state.lastProviderResult || null,
         minuteRequests: state.minute === minute ? state.minuteRequests || 0 : 0, cooldownUntil: state.cooldownUntil || 0 });
     }
     if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
     let body;
     try { body = await request.json(); } catch { return new Response('Invalid JSON', { status: 400 }); }
+    if(url.pathname==='/gemini/provider-result'){
+      if(!Number.isInteger(body.status)||body.status<200||body.status>599||!Array.isArray(body.violations)||body.violations.length>20)return new Response('Invalid result',{status:400});
+      const violations=body.violations.map(v=>({quotaId:/^[A-Za-z0-9_.-]{1,160}$/.test(v.quotaId||'')?v.quotaId:null,limit:Number.isSafeInteger(v.limit)&&v.limit>=0?v.limit:null}));
+      await this.storage.transaction(async tx=>{const state=await tx.get(key)||{};await tx.put(key,{...state,providerResultsTracked:(state.providerResultsTracked||0)+1,successfulRequests:(state.successfulRequests||0)+(body.status===200?1:0),lastProviderResult:{status:body.status,violations,at:now}});});return Response.json({saved:true});
+    }
     if (url.pathname === '/gemini/cooldown') {
       if (!Number.isFinite(body.until) || body.until < now || body.until > now + 86400000) return new Response('Invalid cooldown', { status: 400 });
       await this.storage.transaction(async tx => {

@@ -1,0 +1,11 @@
+(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.AudioProductionCore=factory();})(typeof window==='undefined'?globalThis:window,()=>{
+  function groupSources(sources,finished=false){
+    const groups=[];let pending=[],seconds=0;
+    for(const source of sources){if(!Number.isFinite(source.duration)||source.duration<=0)throw Error('Invalid measured duration');pending.push(source);seconds+=source.duration;if(seconds>=180){groups.push(pending);pending=[];seconds=0;}}
+    if(finished&&pending.length&&groups.length)groups[groups.length-1].push(...pending);
+    return {groups,pending:finished&&groups.length?[]:pending};
+  }
+  function wavInfo(buffer){const v=new DataView(buffer);const str=(p,n)=>String.fromCharCode(...new Uint8Array(buffer,p,n));if(buffer.byteLength<44||str(0,4)!=='RIFF'||str(8,4)!=='WAVE')return null;let format=null,data=null;for(let p=12;p+8<=v.byteLength;){const n=v.getUint32(p+4,true);if(p+8+n>v.byteLength)return null;if(str(p,4)==='fmt '&&n>=16)format={encoding:v.getUint16(p+8,true),channels:v.getUint16(p+10,true),rate:v.getUint32(p+12,true),byteRate:v.getUint32(p+16,true),align:v.getUint16(p+20,true),bits:v.getUint16(p+22,true)};if(str(p,4)==='data')data=new Uint8Array(buffer,p+8,n);p+=8+n+(n%2);}return format&&data&&format.byteRate>0?{...format,data,duration:data.byteLength/format.byteRate}:null;}
+  function joinWav(buffers){const infos=buffers.map(wavInfo);if(infos.some(i=>!i)||infos.some(i=>['encoding','channels','rate','bits','align'].some(k=>i[k]!==infos[0][k])))throw Error('Incompatible audio formats');const first=infos[0],size=infos.reduce((n,i)=>n+i.data.length,0),out=new ArrayBuffer(44+size),v=new DataView(out);const tag=(p,s)=>[...s].forEach((c,i)=>v.setUint8(p+i,c.charCodeAt(0)));tag(0,'RIFF');v.setUint32(4,36+size,true);tag(8,'WAVE');tag(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,first.encoding,true);v.setUint16(22,first.channels,true);v.setUint32(24,first.rate,true);v.setUint32(28,first.byteRate,true);v.setUint16(32,first.align,true);v.setUint16(34,first.bits,true);tag(36,'data');v.setUint32(40,size,true);let p=44;for(const i of infos){new Uint8Array(out,p,i.data.length).set(i.data);p+=i.data.length;}return out;}
+  return {groupSources,wavInfo,joinWav};
+});

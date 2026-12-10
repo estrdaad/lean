@@ -102,7 +102,7 @@ export async function synthesizeFreeGemini(text, voiceName, env) {
     selector = geminiSelector(env);
     selection = await selectAccount(selector, accounts);
   } catch { return { status: 503, error: 'Free Gemini account selection unavailable; synthesis blocked.' }; }
-  const attempted = new Set(), rejectedProjects = new Set();
+  const attempted = new Set(), rejectedProjects = new Set(), rejections=[];
   let failure = { status: 429, error: 'Free Gemini TTS projects rejected the request.' };
   while (attempted.size < accounts.length) {
     const account = accounts.find(item => item.id === selection.id);
@@ -129,10 +129,14 @@ export async function synthesizeFreeGemini(text, voiceName, env) {
     }
     if (response.ok) {
       if (!data?.candidates?.[0]?.content?.parts?.some(part => part.inlineData?.data)) return { status: 502, error: 'No audio returned from free Gemini TTS.' };
+      try{await quota.fetch('https://quota/gemini/provider-result',{method:'POST',body:JSON.stringify({status:200,violations:[]})});}catch{}
       return { data, model: FREE_GEMINI_TTS_MODEL, status: 200 };
     }
-    // Never return provider messages: they may include credentials or user text.
-    failure = { status: response.status, error: 'Free Gemini TTS rejected the request for the configured projects.' };
+    // Keep only structured quota identifiers and numeric limits; never provider messages.
+    const violations=(data?.error?.details||[]).flatMap(detail=>Array.isArray(detail.violations)?detail.violations:[]).map(v=>({quotaId:/^[A-Za-z0-9_.-]{1,160}$/.test(v.quotaId||'')?v.quotaId:null,limit:/^\d{1,12}$/.test(String(v.quotaValue??''))?Number(v.quotaValue):null}));
+    rejections.push({projectId:account.projectId,status:response.status,violations});
+    try{await quota.fetch('https://quota/gemini/provider-result',{method:'POST',body:JSON.stringify({status:response.status,violations})});}catch{}
+    failure = { status: response.status, error: 'Free Gemini TTS rejected the request for the configured projects.',diagnostics:{model:FREE_GEMINI_TTS_MODEL,rejections} };
     if (response.status === 429 || response.status >= 500) {
       rejectedProjects.add(account.projectId);
       const daily = /per.?day|daily/i.test(JSON.stringify(data?.error || {}));
@@ -153,3 +157,5 @@ export async function synthesizeFreeGemini(text, voiceName, env) {
   }
   return failure;
 }
+
+export async function freeDiscussionAccount(env){const accounts=await identifiedAccounts(geminiAccounts(env));const selected=await selectAccount(geminiSelector(env),accounts);const account=accounts.find(a=>a.id===selected.id);if(!account)throw Error('No free account');return account;}

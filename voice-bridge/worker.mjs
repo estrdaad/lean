@@ -1,5 +1,6 @@
+import { getR2Audio, putR2Audio, audioArchiveStatus, hasR2Audio } from './r2-audio.mjs';
 import { googleBillingMonthKey } from './audio-quota.mjs';
-import { synthesizeFreeGemini, freeGeminiStatus } from './gemini-accounts.mjs';
+import { synthesizeFreeGemini, freeGeminiStatus, freeDiscussionAccount } from './gemini-accounts.mjs';
 import { ttsAccounts, ttsQuotaName, ttsCounterKey, ttsMonthlyCap } from './tts-accounts.mjs';
 export { AudioQuota } from './audio-quota.mjs';
 /**
@@ -128,7 +129,9 @@ function isDriveArchiveConfigured(env) {
   return Boolean(env?.GDRIVE_BRIDGE_URL && env?.GDRIVE_BRIDGE_TOKEN);
 }
 
-async function getDriveArchivedAudio(env, key) {
+async function getDriveArchivedAudio(env, key, driveOnly=false) {
+  const stored = driveOnly ? null : await getR2Audio(env, key);
+  if (stored) return stored;
   if (!isDriveArchiveConfigured(env)) return null;
   try {
     const url = new URL(env.GDRIVE_BRIDGE_URL);
@@ -145,8 +148,10 @@ async function getDriveArchivedAudio(env, key) {
     if (!resp.ok) return null;
     const data = await resp.json().catch(() => null);
     if (!data?.found || !data.dataBase64) return null;
+    const restoredBytes = base64ToBytes(data.dataBase64);
+    if(!driveOnly)await putR2Audio(env, key, restoredBytes, { contentType: data.contentType || 'audio/mpeg', engine: data.engine || '', model: data.model || '' });
     return {
-      bytes: base64ToBytes(data.dataBase64),
+      bytes: restoredBytes,
       metadata: {
         contentType: data.contentType || 'audio/mpeg',
         engine: data.engine || '',
@@ -159,13 +164,15 @@ async function getDriveArchivedAudio(env, key) {
 }
 
 async function putDriveArchivedAudio(env, key, bytes, metadata = {}) {
-  if (!isDriveArchiveConfigured(env) || !bytes) return false;
+  const r2Stored=await putR2Audio(env, key, bytes, metadata);
+  if (!isDriveArchiveConfigured(env) || !bytes) return r2Stored;
   const byteLength = bytes.byteLength ?? bytes.length ?? 0;
-  if (!byteLength || byteLength > MAX_KV_AUDIO_BYTES) return false;
+  if (!byteLength || byteLength > MAX_KV_AUDIO_BYTES) return r2Stored;
   try {
     const resp = await fetch(env.GDRIVE_BRIDGE_URL, {
       method: 'POST',
       redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         token: env.GDRIVE_BRIDGE_TOKEN,
@@ -176,9 +183,10 @@ async function putDriveArchivedAudio(env, key, bytes, metadata = {}) {
         dataBase64: bytesToBase64(bytes)
       })
     });
-    return resp.ok;
+    const result=await resp.json().catch(()=>null);
+    return r2Stored || (resp.ok && result?.ok===true);
   } catch {
-    return false;
+    return r2Stored;
   }
 }
 
@@ -278,6 +286,8 @@ export async function handleTts(request, env, cors, ctx) {
     return driveResp;
   }
 
+  if (body.cacheOnly === true) return jsonResp({error:"Audio not generated yet."},404,cors);
+
   let accounts;
   try { accounts = ttsAccounts(env); }
   catch { return jsonResp({ error: 'Invalid TTS accounts configuration.' }, 503, cors); }
@@ -362,12 +372,12 @@ export async function handleTts(request, env, cors, ctx) {
 }
 
 export async function handleDiscuss(request, env, cors) {
-  if (!env.GEMINI_API_KEY) {
-    return jsonResp({ error: 'GEMINI_API_KEY secret is not configured.' }, 503, cors);
-  }
   let body;
   try { body = await request.json(); } catch { return jsonResp({ error: 'Invalid JSON.' }, 400, cors); }
 
+  let discussionKey=env.GEMINI_API_KEY;
+  if(body.freeTierOnly===true){try{discussionKey=(await freeDiscussionAccount(env)).apiKey;}catch{return jsonResp({error:'Free discussion account unavailable.'},503,cors);}}
+  if(!discussionKey)return jsonResp({error:'Discussion credentials unavailable.'},503,cors);
   const payload = body.payload;
   if (!payload || !Array.isArray(payload.contents) || !payload.contents.length) {
     return jsonResp({ error: 'Invalid discussion payload.' }, 400, cors);
@@ -390,7 +400,10 @@ export async function handleDiscuss(request, env, cors) {
     }
   };
 
-  const primaryModel = ALLOWED_MODELS.has(body.model) ? body.model : 'gemini-flash-lite-latest';
+  const reflectionKey=body.reflectionKey;
+  if(reflectionKey && (!/^[a-f0-9]{64}$/.test(reflectionKey)||reflectionKey!==await sha256Hex(JSON.stringify(payload))))return jsonResp({error:'Invalid reflection key'},400,cors);
+  if(reflectionKey){const saved=await getAudioKv(env)?.get(`reflection:${reflectionKey}`);if(saved)return new Response(saved,{headers:{'content-type':'application/json',...cors}});}
+  const primaryModel = body.freeTierOnly===true ? 'gemini-3.5-flash-lite' : ALLOWED_MODELS.has(body.model) ? body.model : 'gemini-flash-lite-latest';
   const fallbackChain = [primaryModel, 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.8-flash']
     .filter((m, idx, arr) => arr.indexOf(m) === idx);
 
@@ -398,7 +411,7 @@ export async function handleDiscuss(request, env, cors) {
   let text = '';
   for (const candidateModel of fallbackChain) {
     upstream = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(discussionKey)}`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -413,6 +426,7 @@ export async function handleDiscuss(request, env, cors) {
     return jsonResp({ error: 'Upstream Gemini error', status: upstream?.status || 502 }, upstream?.status || 502, cors);
   }
 
+  if(reflectionKey)await getAudioKv(env)?.put(`reflection:${reflectionKey}`,text);
   await addCounter(env, dayKey, 1, 2 * 86400);
   return new Response(text, {
     status: 200,
@@ -484,11 +498,13 @@ export async function handleGeminiTts(request, env, cors, ctx) {
     return driveResp;
   }
 
+  if (body.cacheOnly === true) return jsonResp({error:"Audio not generated yet."},404,cors);
+
   const useFreePool = body.freeTierOnly === true || Boolean(env.GEMINI_TTS_ACCOUNTS);
   let freeResult = null;
   if (useFreePool) {
     freeResult = await synthesizeFreeGemini(text, voiceName, env);
-    if (freeResult.status !== 200) return jsonResp({ error: freeResult.error, engine: 'gemini-tts' }, freeResult.status, { ...cors, 'x-tts-engine': 'gemini-tts' });
+    if (freeResult.status !== 200) return jsonResp({ error: freeResult.error, engine: 'gemini-tts',diagnostics:freeResult.diagnostics }, freeResult.status, { ...cors, 'x-tts-engine': 'gemini-tts' });
   } else if (!env.GEMINI_API_KEY) {
     return jsonResp({ error: 'GEMINI_API_KEY secret is not configured.' }, 503, cors);
   }
@@ -605,6 +621,21 @@ export async function handleGeminiTts(request, env, cors, ctx) {
   return audioResp;
 }
 
+export async function migrateArchivedAudio(request,env,cors){
+  if(!env.AUDIO_MIGRATION_TOKEN || request.headers.get('authorization')!==`Bearer ${env.AUDIO_MIGRATION_TOKEN}`)return jsonResp({error:'Unauthorized'},401,cors);
+  const body=await request.json();
+  if(!/^audio:(chirp3|gemini-tts|wavenet):[a-f0-9]{64}$/.test(body.key||''))return jsonResp({error:'Invalid audio key'},400,cors);
+  const source=body.source==='drive'?await getDriveArchivedAudio(env,body.key,true):await getKvCachedAudio(env,body.key);
+  if(!source)return jsonResp({error:'Source unavailable'},404,cors);
+  const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  const expected=await digest(source.bytes);const previous=await getR2Audio(env,body.key);
+  if(previous&&await digest(previous.bytes)===expected)return jsonResp({verified:true,existed:true,bytes:source.bytes.byteLength,sha256:expected},200,cors);
+  if(!await putR2Audio(env,body.key,source.bytes,{...source.metadata,sha256:expected}))return jsonResp({error:'R2 guard stopped migration',archive:await audioArchiveStatus(env)},409,cors);
+  const saved=await getR2Audio(env,body.key);
+  if(!saved||saved.bytes.byteLength!==source.bytes.byteLength||await digest(saved.bytes)!==expected)return jsonResp({error:'Verification failed'},502,cors);
+  return jsonResp({verified:true,bytes:saved.bytes.byteLength,sha256:expected},200,cors);
+}
+
 // Cache inspection never calls a speech provider or changes a quota counter.
 async function handleAudioCacheStatus(request, env, cors) {
   let body;
@@ -618,7 +649,9 @@ async function handleAudioCacheStatus(request, env, cors) {
     const keys = [`audio:chirp3:${hashes.chirp}`, `audio:gemini-tts:${hashes.gemini}`];
     if (hashes.wavenet) keys.push(`audio:wavenet:${hashes.wavenet}`);
     const entries = await Promise.all(keys.map(prefix => kv.list({ prefix, limit: 1 })));
-    return entries.some((entry, index) => entry.keys?.some(key => key.name === keys[index]));
+    if(entries.some((entry, index) => entry.keys?.some(key => key.name === keys[index])))return true;
+    for(const key of keys)if(await hasR2Audio(env,key))return true;
+    return false;
   }));
   return jsonResp({ available: true, cached }, 200, cors);
 }
@@ -660,6 +693,8 @@ export default {
     const cors = corsHeaders(request, env);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url);
+    if(request.method==='POST'&&url.pathname==='/admin/migrate-audio')return migrateArchivedAudio(request,env,cors);
+    if(request.method==='GET' && url.pathname==='/chapter-reflection'){const key=url.searchParams.get('key')||'';if(!/^[a-f0-9]{64}$/.test(key))return jsonResp({error:'Invalid key'},400,cors);const saved=await getAudioKv(env)?.get(`reflection:${key}`);return saved?new Response(saved,{headers:{'content-type':'application/json',...cors}}):jsonResp({error:'Not prepared'},404,cors);}
     if (request.method === 'POST' && url.pathname === '/audio-cache-status') return handleAudioCacheStatus(request, env, cors);
     if (request.method === 'POST' && url.pathname === '/tts') return handleTts(request, env, cors, ctx);
     if (request.method === 'POST' && url.pathname === '/tts-gemini') return handleGeminiTts(request, env, cors, ctx);
@@ -676,6 +711,7 @@ export default {
         kvPersistent: Boolean(env.QUOTA_KV),
         audioCachePersistent: Boolean(getAudioKv(env)),
         driveArchiveConfigured: isDriveArchiveConfigured(env),
+        audioArchive: await audioArchiveStatus(env),
         audioDailyLimitEnabled: env.AUDIO_DAILY_LIMIT_DISABLED !== 'true',
         secretsConfigured: {
           googleTts: accounts.keyCount > 0 && !accounts.configurationError,

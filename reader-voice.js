@@ -523,7 +523,9 @@
     } else if (status === 429 && /monthly/i.test(parsed?.error || '')) {
       msg = `بلغت حد التحويل الشهري لـ ${engineLabel}. راجع موعد التجدد في الرصيد؛ المقاطع المحفوظة تبقى متاحة.`;
     } else if (status === 429 && isGemini) {
-      msg = 'فرض مزوّد Gemini الصوتي حدًا مؤقتًا (429). أعد المحاولة لاحقًا؛ قد يختلف هذا الحد عن رصيد التطبيق المعروض.';
+      const rejections=parsed?.diagnostics?.rejections||[],zero=rejections.some(r=>r.violations?.some(v=>v.limit===0));
+      const daily=rejections.flatMap(r=>r.violations||[]).find(v=>/PerDay|daily/i.test(v.quotaId||''));
+      msg = daily?`رفض Google الطلب بسبب حد النموذج اليومي${Number.isFinite(daily.limit)?` (${daily.limit} طلبات لكل مشروع)`:''}. جُرّب ${rejections.length} مشروعًا؛ انتظر تجدد حصة Google. المقاطع المحفوظة متاحة.`:zero?'رفض Google التوليد لأن الحصة المسموح بها لهذا النموذج تساوي صفرًا (429)، حتى لو لم يُستهلك رصيد.':`رفض Google الطلب (429)${rejections.length?` بعد تجربة ${rejections.length} مشروعًا`:''}. التبديل يحدث عند رفض المزوّد فقط؛ عداد التطبيق يسجل المحاولات ولا يمثل رصيد Google.`;
     } else if (status === 429) {
       msg = `تم بلوغ حد الاستخدام الآمن لـ ${engineLabel} (429).`;
     } else {
@@ -531,6 +533,7 @@
       msg = `خطأ ${engineLabel} (${status}): ${detail}`;
     }
     const err = new Error(msg);
+    err.status = status;
     err.code = status === 429 ? 'QUOTA_GUARD' : 'API_ERROR';
     err.alreadyTriedGemini = isGemini;
     err.limitScope = /monthly/i.test(parsed?.error || '') ? 'monthly' : /daily/i.test(parsed?.error || '') ? 'daily' : null;
@@ -633,7 +636,7 @@
       response = await fetchVoice(`${proxyBase}/tts`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, voice, engine, speakingRate: rate, bypassDailyCap: bypassDaily }),
+        body: JSON.stringify({ text, voice, engine, speakingRate: rate, bypassDailyCap: bypassDaily, cacheOnly: opts.cacheOnly === true }),
         signal
       });
     } else {
@@ -679,6 +682,7 @@
       renderQuotaUI();
     }
     if (await cachePutAudio(cacheKey, blob)) cachedAudioKeys.add(cacheKey);
+    window.dispatchEvent(new Event('reader-audio-available'));
     return { blob, source: fromCloudCache ? 'cloud-cache' : (!proxyBase || cacheHeader.startsWith('MISS')) ? 'network' : 'unknown', engine: servedEngine };
   }
 
@@ -697,6 +701,7 @@
     const bypassDaily = true; // Audio has no application daily limit; monthly guard remains.
     const proxyBase = (settings.proxyUrl || '').trim().replace(/\/+$/, '');
     const apiKey = (settings.geminiApiKey || '').trim();
+    if(opts.cacheOnly && !proxyBase)throw Object.assign(new Error('الصوت غير محفوظ'),{status:404});
     if (freeTierOnly && !proxyBase) throw new Error('يلزم وسيط الصوت لاستخدام مشاريع Gemini المجانية؛ لا يُستخدم مفتاح المناقشة بديلًا.');
     if (!proxyBase && !apiKey) {
       const err = new Error('لم يتم إعداد مفتاح Gemini أو الوسيط السحابي.');
@@ -709,7 +714,7 @@
       response = await fetchVoice(`${proxyBase}/tts-gemini`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text, voice, bypassDailyCap: bypassDaily, freeTierOnly }),
+        body: JSON.stringify({ text, voice, bypassDailyCap: bypassDaily, freeTierOnly, cacheOnly: opts.cacheOnly === true }),
         signal
       });
     } else {
@@ -753,6 +758,7 @@
       renderQuotaUI();
     }
     if (await cachePutAudio(cacheKey, blob)) cachedAudioKeys.add(cacheKey);
+    window.dispatchEvent(new Event('reader-audio-available'));
     return { blob, source: fromCloudCache ? 'cloud-cache' : (!proxyBase || cacheHeader.startsWith('MISS')) ? 'network' : 'unknown', engine: 'gemini-tts' };
   }
 
@@ -1113,6 +1119,9 @@
       libraryBooks
     });
 
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(payload)));
+    const reflectionKey=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+    if(options.cacheOnly){if(!proxyBase)return null;const r=await fetch(`${proxyBase}/chapter-reflection?key=${reflectionKey}`,{signal:options.signal});if(r.status===404)return null;if(!r.ok)throw Error('تعذر جلب نقاش الفصل');const data=await r.json();const text=data?.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('\n').trim();if(text)saveReflection(book.id,chapter.id,effectiveMode,text);return text||null;}
     chapterReflectionBusy.add(chapter.id);
     renderChaptersList();
     setReadStatus(`جارٍ إعداد التوضيح والنقد والربط لفصل «${chapter.title}»...`);
@@ -1123,7 +1132,8 @@
         response = await fetch(`${proxyBase}/discuss`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model: settings.geminiModel, payload, bypassDailyCap: Boolean(settings.bypassDailyCap || options.autoTriggered) })
+          signal: options.signal,
+          body: JSON.stringify({ model: settings.geminiModel, payload, reflectionKey, freeTierOnly: settings.ttsEngine === 'gemini-free' || options.freeTierOnly === true, bypassDailyCap: Boolean(settings.bypassDailyCap || options.autoTriggered) })
         });
       } else {
         const model = encodeURIComponent(settings.geminiModel || Core.GEMINI_MODELS[0].id);
@@ -2487,6 +2497,27 @@
   renderQuotaUI();
   await refreshCachedKeysAndChapters();
   window.ReaderVoice = {
+    async *editionSources({cacheOnly=false,signal}={}) {
+      for(const chapter of buildActiveBookChapters().chapters){
+        for(const part of chapter.parts){if(signal?.aborted)throw new DOMException('Aborted','AbortError');yield {id:part.id,title:chapter.title,kind:'قراءة',text:part.text,voice:chapter.reader?.id};}
+        const text=await generateChapterReflection(chapter,'all',{cacheOnly,signal,freeTierOnly:true});
+        if(!text && !cacheOnly)throw Error(`تعذر تجهيز نقاش «${chapter.title}». حُفظ ما اكتمل، ويمكن استئناف الصناعة.`);
+        if(text)yield {id:`${chapter.id}-discussion`,title:chapter.title,kind:'نقاش',text:Core.cleanReplyForSpeech(text),voice:Core.getDiscussionReader(chapter.reader?.id)?.id};
+      }
+    },
+    async synthesizeEditionSource(source,{cacheOnly=false,signal}={}) {
+      const voiceId=source.voice||settings.chirpVoice||Core.CHIRP3_VOICES[0].id,geminiVoice=voiceId.replace(/^ar-XA-Chirp3-HD-/,''),reader=Core.CHIRP3_VOICES.find(v=>v.id===voiceId),wave=reader?.wavenetId||settings.wavenetVoice||'ar-XA-Wavenet-B',rate=Number(settings.speakingRate)||1;
+      if(cacheOnly){
+        const slices=Core.splitForSingleTtsRequest(source.text,Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS);
+        const missing=slices.filter(text=>!cachedAudioKeys.has(Core.makeAudioCacheKey('gemini-tts-v3',geminiVoice,1,text))&&!cachedAudioKeys.has(Core.makeAudioCacheKey('chirp3-v3',voiceId,rate,text))&&!cachedAudioKeys.has(Core.makeAudioCacheKey('wavenet-v1',wave,rate,text)));
+        const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),v=>v.toString(16).padStart(2,'0')).join('');
+        for(let i=0;i<missing.length;i+=24){const hashes=await Promise.all(missing.slice(i,i+24).map(async text=>({chirp:await sha(`${voiceId}|${rate.toFixed(2)}|${text.trim()}`),gemini:await sha(`gemini-tts-v3|${geminiVoice}|${text.trim()}`),wavenet:await sha(`${wave}|${rate.toFixed(2)}|${text.trim()}`)})));const r=await fetch(`${settings.proxyUrl.replace(/\/+$/,'')}/audio-cache-status`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({hashes}),signal});if(!r.ok)throw Error('تعذر التحقق من الصوتيات الجديدة');const data=await r.json();if(!data.available||data.cached.some(found=>!found))throw Object.assign(new Error('الصوت غير جاهز'),{status:404});}
+      }
+      const engines=cacheOnly?['gemini-free','chirp3','wavenet']:['gemini-free'];let failure;
+      for(const engine of engines){try{return await synthesizeClip(source.text,signal,{voice:engine==='wavenet'?wave:voiceId,forceEngine:engine,freeTierOnly:true,cacheOnly});}catch(error){if(!cacheOnly||error.status!==404)throw error;failure=error;}}
+      throw failure;
+    },
+    get archive(){return remoteStatus?.audioArchive||null;},
     findUnitForBlock(blockIndex) {
       if (!Number.isInteger(blockIndex) || blockIndex < 0) return null;
       const structure = buildActiveBookChapters();

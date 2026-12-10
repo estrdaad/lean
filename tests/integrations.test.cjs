@@ -60,3 +60,32 @@ test('account cards identify the selected project and describe refusal-only swit
  assert.equal(cards[0].dataset.active,'false');assert.equal(cards[1].dataset.active,'true');
  assert.match(get('gemini-free-status').textContent,/التبديل بعد رفض Google فقط/);
 });
+
+test('overview identifies the active free account without claiming playback was tested',async()=>{
+ const data={...status,geminiTtsAccounts:{configured:true,trackingReady:true,activeProjectId:'active',projects:[{projectId:'active',accountNames:['حساب القراءة'],usage:{requests:3}}]},usage:{...status.usage,geminiFreeTtsDailyRequests:3}};
+ const {get}=await run(async()=>({ok:true,json:async()=>data}));
+ assert.equal(get('current-account').textContent,'حساب القراءة');
+ assert.equal(get('sound-card').dataset.state,'ready');
+ assert.match(get('sound-detail').textContent,/لم نختبر/);
+ assert.match(get('today-usage').textContent,/محاولة/);
+ assert.match(get('archive-fallback-status').textContent,/تعذر التحقق/);
+});
+test('first-load failure clears all remote loading states and offers retry',async()=>{
+ const {get}=await run(async()=>{throw Error('Offline');});
+ for(const id of ['tts-accounts-status','gemini-free-status','gemini-account-list-status','gemini-usage','storage-status','archive-fallback-status']) assert.match(get(id).textContent,/تعذر/);
+ assert.equal(get('sound-card').dataset.state,'error');
+ assert.match(get('refresh').textContent,/إعادة المحاولة/);
+});
+test('stale snapshots do not present a ready service or fresh quota styling',async()=>{
+ const {get}=await run(async()=>{throw Error('Offline');},{data:status,observedAt:Date.now()-3600000});
+ assert.equal(get('sound-card').dataset.state,'stale');
+ assert.equal(get('chirp-card').dataset.level,'unknown');
+ assert.match(get('archive-fallback-status').textContent,/آخر رصد/);
+});
+test('quota warning and exhausted states reflect the library cap',async()=>{
+ const data={...status,usage:{...status.usage,chirpMonthlyChars:850000,wavenetMonthlyChars:3600000}};
+ const {get}=await run(async()=>({ok:true,json:async()=>data}));
+ assert.equal(get('chirp-card').dataset.level,'warning');
+ assert.equal(get('wave-card').dataset.level,'critical');
+ assert.match(get('wave-caption').textContent,/بلغ سقف المكتبة/);
+});
