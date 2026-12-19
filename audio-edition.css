@@ -99,3 +99,12 @@ body[data-edition="audio"] #voice-ai-dock { z-index:1200 }
 .ae-current-chapter {justify-self:start;font-size:11px;font-weight:600;color:var(--text-main,#20332e);padding:3px 9px;border-radius:20px;background:#40856922}
 .ae-current-chapter[hidden] {display:none!important}
 #ae-chapters .ae-part-row {scroll-margin-block:90px 20px}
+
+/* The active request stays visible until audio is saved or the request ends. */
+#audio-edition .ae-convert-part.is-loading svg {animation:ae-conversion-spin .85s linear infinite}
+#ae-chapters .ae-part-row[data-conversion="pending"] {border-color:#528b7c80;background:#4085690c}
+#ae-chapters .ae-part-row[data-conversion="error"] .ae-part-cache {color:#a24b39}
+#audio-edition [data-action="convert-book"][aria-busy="true"] svg {animation:ae-conversion-pulse .8s ease-in-out infinite alternate}
+@keyframes ae-conversion-spin {to{transform:rotate(360deg)}}
+@keyframes ae-conversion-pulse {to{opacity:.35}}
+@media(prefers-reduced-motion:reduce){#audio-edition .ae-convert-part.is-loading svg,#audio-edition [data-action="convert-book"][aria-busy="true"] svg{animation:none}}

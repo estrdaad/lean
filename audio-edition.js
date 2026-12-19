@@ -205,13 +205,25 @@
       const button=row.querySelector('.ae-part-button'),convert=row.querySelector('.ae-convert-part');
       const current=state.chapterId===section.dataset.chapterId&&state.part===part.index;
       if(current){row.setAttribute('aria-current','step');button.setAttribute('aria-current','step');}else{row.removeAttribute('aria-current');button.removeAttribute('aria-current');}
-      const ready=part.cached||availability.get(part.id)==='ready',working=converting.has(part.id);
+      const production=window.AudioProduction?.stateForSource(partSource(section.dataset.chapterId,part));
+      const ready=production?.phase==='ready'||part.cached||availability.get(part.id)==='ready';
+      const working=converting.has(part.id)||['checking','converting'].includes(production?.phase);
+      const failed=production?.phase==='error';
+      row.dataset.conversion=working?'pending':ready?'ready':failed?'error':'idle';
+      row.setAttribute('aria-busy',String(working));
       row.dataset.ready=ready?'true':'false';
       const checked=availability.get(part.id);
-      const status=working?'جارٍ التحويل…':ready?'محوّلة ✓':checked==='missing'?'غير محوّلة':checked==='unknown'?'تعذر فحص التخزين': 'جارٍ فحص التخزين…';
+      const status=working?(production?.phase==='checking'?'في الانتظار — جارٍ فحص الصوت المحفوظ…':'جارٍ التحويل…'):ready?'محوّلة ✓':failed?'تعذر التحويل — أعد المحاولة':checked==='missing'?'غير محوّلة':checked==='unknown'?'تعذر فحص التخزين': 'جارٍ فحص التخزين…';
       setText(row.querySelector('.ae-part-cache'),`${part.estimatedMinutes?'~'+part.estimatedMinutes.toLocaleString('ar-SA')+' د · ':''}${status}`);
       button.disabled=!ready||working;
-      convert.hidden=ready;convert.disabled=working||!window.AudioProduction||window.AudioProduction.busy;
+      convert.hidden=ready&&!working;convert.disabled=working||!window.AudioProduction||window.AudioProduction.busy;
+      const icon=working?'pending':failed?'retry':'convert';
+      if(convert.dataset.icon!==icon){
+        convert.dataset.icon=icon;
+        convert.innerHTML=working?'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9" opacity=".2"/><path d="M12 3a9 9 0 0 1 9 9"/></svg>':failed?'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 4v6h-6M20 10a8 8 0 1 0 0 5"/></svg>':'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>';
+      }
+      const label=working?`المقطع ${part.number}: في انتظار اكتمال التحويل`:failed?`إعادة تحويل المقطع ${part.number}`:`تحويل المقطع ${part.number} إلى صوت`;
+      convert.setAttribute('aria-label',label);convert.title=label;convert.setAttribute('aria-busy',String(working));
       convert.classList.toggle('is-loading',working);
     });
   }
@@ -226,7 +238,7 @@
       let visible=0;
       for(const part of parts){
         if(filter!=='all')checkPart(section,part);
-        const ready=part.cached||availability.get(part.id)==='ready';
+        const ready=window.AudioProduction?.stateForSource(partSource(chapter.id,part))?.phase==='ready'||part.cached||availability.get(part.id)==='ready';
         const known=ready||availability.get(part.id)==='missing';
         const show=(!query||chapterMatch||normalizeSearch(part.text).includes(query))&&(filter==='all'||filter==='ready'&&ready||filter==='missing'&&known&&!ready);
         const row=section.querySelector(`[data-part-index="${part.index}"]`);if(row)row.hidden=!show;
@@ -251,7 +263,10 @@
     followCurrent(true);
   }
   $('search').addEventListener('input',()=>filterCatalog());$('filter').addEventListener('change',()=>filterCatalog());
-  window.addEventListener('audio-production-state-changed',()=>{
+  window.addEventListener('audio-production-state-changed',event=>{
+    const trigger=screen.querySelector('[data-action="convert-book"]');
+    trigger.disabled=Boolean(window.AudioProduction?.busy);trigger.setAttribute('aria-busy',String(trigger.disabled));
+    if(event.detail?.source){$('chapters').querySelectorAll('details[open]').forEach(updateParts);filterCatalog(false);return;}
     if(window.AudioProduction?.busy){$('chapters').querySelectorAll('details[open]').forEach(updateParts);return;}
     availability.clear();
     $('chapters').querySelectorAll('details[open]').forEach(section=>{updateParts(section);for(const part of voice.getChapterParts(section.dataset.chapterId))checkPart(section,part);});
