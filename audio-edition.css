@@ -93,3 +93,9 @@ body[data-edition="audio"] #voice-ai-dock { z-index:1200 }
 #audio-edition dialog#ae-chapter-dialog .ae-chapters-header {top:-24px;margin:-24px -24px 16px}
 @media(max-width:520px){#audio-edition dialog#ae-chapter-dialog{padding:16px}#audio-edition dialog#ae-chapter-dialog .ae-chapters-header{top:-16px;margin:-16px -16px 16px}}
 #audio-edition .ae-part-button strong {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+/* Keep the listening destination visible when opening the catalog. */
+#audio-edition #ae-chapters summary[aria-current="location"] {background:#40856918;border:1px solid #36846a;box-shadow:inset -4px 0 #36846a}
+.ae-current-chapter {justify-self:start;font-size:11px;font-weight:600;color:var(--text-main,#20332e);padding:3px 9px;border-radius:20px;background:#40856922}
+.ae-current-chapter[hidden] {display:none!important}
+#ae-chapters .ae-part-row {scroll-margin-block:90px 20px}

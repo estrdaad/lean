@@ -81,7 +81,7 @@
       window.BookLibrary.close(); window.LibbyApp.openReader(); window.LibbyApp.openBookmarks();
     };
     const more = byId('reader-tools-toggle'); more.setAttribute('aria-label', 'المزيد من أدوات القراءة');
-    for (const [action, icon] of [['library','library'],['previous','previous'],['back','rewind15'],['forward','forward15'],['next','next'],['reader-settings','settings']]) {
+    for (const [action, icon] of [['library','library'],['back','rewind15'],['forward','forward15'],['reader-settings','settings']]) {
       const button = document.querySelector(`#audio-edition [data-action="${action}"]`);
       if (button && window.ReaderIcons?.[icon]) button.innerHTML = window.ReaderIcons[icon];
     }

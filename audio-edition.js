@@ -18,7 +18,7 @@
         <label class="ae-seek-label" for="ae-seek">موضع التشغيل داخل المقطع</label>
         <input id="ae-seek" type="range" min="0" max="1" value="0" step="1" dir="ltr" disabled>
         <div class="ae-times" dir="ltr"><span id="ae-elapsed">0:00</span><span id="ae-duration">0:00</span></div>
-        <div class="ae-transport" dir="rtl"><button type="button" class="ae-side-btn" data-action="library" aria-label="المكتبة" title="المكتبة"></button><div class="ae-transport-core" dir="ltr"><button type="button" data-action="previous" aria-label="المقطع السابق" title="المقطع السابق"></button><button type="button" data-action="back" aria-label="رجوع 15 ثانية" title="رجوع 15 ثانية"></button><button type="button" data-action="play" id="ae-play" aria-label="تشغيل" title="تشغيل"></button><button type="button" data-action="forward" aria-label="تقديم 15 ثانية" title="تقديم 15 ثانية"></button><button type="button" data-action="next" aria-label="المقطع التالي" title="المقطع التالي"></button></div><button type="button" class="ae-side-btn" data-action="reader-settings" aria-label="الإعدادات" title="الإعدادات"></button></div>
+        <div class="ae-transport" dir="rtl"><button type="button" class="ae-side-btn" data-action="library" aria-label="المكتبة" title="المكتبة"></button><div class="ae-transport-core" dir="ltr"><button type="button" data-action="parts" aria-label="الفهرس الصوتي" title="الفهرس الصوتي"><svg class="reader-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h.01M3 12h.01M3 18h.01"/></svg></button><button type="button" data-action="back" aria-label="رجوع 15 ثانية" title="رجوع 15 ثانية"></button><button type="button" data-action="play" id="ae-play" aria-label="تشغيل" title="تشغيل"></button><button type="button" data-action="forward" aria-label="تقديم 15 ثانية" title="تقديم 15 ثانية"></button><button type="button" data-action="convert-book" aria-label="تحويل الكتاب" title="تحويل الكتاب"><svg class="reader-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></button></div><button type="button" class="ae-side-btn" data-action="reader-settings" aria-label="الإعدادات" title="الإعدادات"></button></div>
 
         <div class="ae-delivery"><p id="ae-status" role="status" aria-live="polite"></p><button data-action="retry" id="ae-retry" hidden>إعادة المحاولة من موضعي</button></div><p id="ae-timer"></p>
         <dialog id="ae-usage" aria-labelledby="ae-usage-title"><div class="ae-quota-heading"><h2 id="ae-usage-title">الصوت والاستخدام</h2><button data-action="close-usage" autofocus>إغلاق</button></div>        <div class="ae-options"><label>السرعة<select id="ae-rate"><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select></label><label>مؤقّت النوم<select id="ae-sleep"><option value="0">متوقف</option><option value="15">15 دقيقة</option><option value="30">30 دقيقة</option><option value="60">60 دقيقة</option><option value="chapter">نهاية الفصل</option></select></label><button data-action="bookmark">＋ حفظ علامة</button></div><strong id="ae-source"></strong><p id="ae-part"></p><p id="ae-storage" hidden></p><p id="ae-usage-status"></p>
@@ -70,7 +70,7 @@
   }
   function render() {
     const state = voice.snapshot;
-    if (state.chapterId && (state.playing || state.paused)) selected = state.chapterId;
+    if (state.chapterId && (state.playing || state.paused || state.phase === 'loading')) selected = state.chapterId;
     const chapter = voice.chapters.find(ch => ch.id === selected) || voice.chapters[0];
     $('current').textContent = chapter?.title
       ? (chapter.reader ? `${chapter.title} · القارئ: ${chapter.reader.name}` : chapter.title)
@@ -115,7 +115,7 @@
     renderQuota();
     highlightCurrent(state);
     $('timer').textContent = sleepUntil ? `يتوقف الاستماع بعد ${Math.ceil(Math.max(0, sleepUntil - Date.now()) / 60000)} دقيقة` : endOfChapter ? 'يتوقف الاستماع عند نهاية الفصل.' : '';
-    screen.querySelectorAll('[data-chapter]').forEach(summary => { summary.setAttribute('aria-current', String(summary.dataset.chapter === selected)); });
+    markCurrentChapter();
     if (selected !== lastExpandedChapter) {
       const section = [...$('chapters').children].find(item => item.dataset.chapterId === selected);
       if (section) { section.open = true; fillParts(section); }
@@ -125,9 +125,25 @@
     followCurrent();
 
   }
+  function catalogPosition(){
+    const state=voice.snapshot;
+    const chapterId=state.chapterId||selected;
+    const readingPart=pendingBlock===null?-1:voice.getChapterParts(chapterId).findIndex(part=>part.blockIndexes.includes(pendingBlock));
+    return {chapterId,part:state.chapterId===chapterId?state.part:readingPart>=0?readingPart:saved.chapterId===chapterId?saved.part||0:0};
+  }
+  function markCurrentChapter(){
+    const state=voice.snapshot,position=catalogPosition();
+    screen.querySelectorAll('[data-chapter]').forEach(summary=>{
+      const current=summary.dataset.chapter===position.chapterId;
+      if(current)summary.setAttribute('aria-current','location');else summary.removeAttribute('aria-current');
+      const badge=summary.querySelector('.ae-current-chapter');
+      badge.hidden=!current;
+      if(current)badge.textContent=state.phase==='loading'?'جارٍ الانتقال إلى هذا الفصل':state.playing?'تستمع الآن':state.paused?'توقفت هنا':'موضعك الحالي';
+    });
+  }
   function followCurrent(force = false) {
-    const state = voice.snapshot;
-    if (screen.hidden || !$('chapter-dialog').open || !state.chapterId || state.chapterId !== selected) return;
+    const state = catalogPosition();
+    if (screen.hidden || !$('chapter-dialog').open || !state.chapterId) return;
     const signature = `${state.chapterId}:${state.part}`;
     if (!force && signature === followedPart) return;
     const section = [...$('chapters').children].find(el => el.dataset.chapterId === state.chapterId);
@@ -181,7 +197,7 @@
     updateParts(section);
   }
   function updateParts(section){
-    const state=voice.snapshot,parts=voice.getChapterParts(section.dataset.chapterId);
+    const state=catalogPosition(),parts=voice.getChapterParts(section.dataset.chapterId);
     const chapter=voice.chapters.find(ch=>ch.id===section.dataset.chapterId);
     setText(section.querySelector('.ae-chapter-meta'),`${parts.length} مقطع${chapter?.reader?' · '+chapter.reader.name:''}`);
     section.querySelectorAll('.ae-part-row').forEach(row=>{
@@ -225,8 +241,14 @@
     if(screen.hidden)open();
     window.ReaderSettings?.close();
     $('catalog-book').textContent=book.title;
+    $('search').value='';$('filter').value='all';
     if(!$('chapter-dialog').open)$('chapter-dialog').showModal();
-    filterCatalog();$('search').focus();
+    filterCatalog();markCurrentChapter();
+    const position=catalogPosition();
+    const section=[...$('chapters').children].find(item=>item.dataset.chapterId===position.chapterId);
+    if(section){section.open=true;fillParts(section);updateParts(section);section.querySelector('summary').focus({preventScroll:true});}
+    else $('search').focus({preventScroll:true});
+    followCurrent(true);
   }
   $('search').addEventListener('input',()=>filterCatalog());$('filter').addEventListener('change',()=>filterCatalog());
   window.addEventListener('audio-production-state-changed',()=>{
@@ -242,7 +264,8 @@
       const name = document.createElement('span'); name.textContent = `${i + 1}. ${chapter.title}`;
       const meta = document.createElement('small'); meta.className = 'ae-chapter-meta'; meta.textContent = chapter.reader ? `القارئ: ${chapter.reader.name}` : 'عرض مقاطع الفصل';
       const list = document.createElement('div'); list.className = 'ae-parts-list';
-      summary.append(name, meta); section.append(summary, list);
+      const badge=document.createElement('span');badge.className='ae-current-chapter';badge.hidden=true;
+      summary.append(name, badge, meta); section.append(summary, list);
       section.addEventListener('toggle', () => { if (section.open) {fillParts(section);for(const part of voice.getChapterParts(section.dataset.chapterId))checkPart(section,part);} });
       $('chapters').append(section);
     }
@@ -317,6 +340,7 @@
     if (action === 'close') { close(); return; }
     const state = voice.snapshot;
     if (action === 'parts') { openCatalog(); return; }
+    if (action === 'convert-book') { openCatalog(); document.getElementById('audio-produce-book')?.focus(); window.AudioProduction?.run(true); return; }
     if (action === 'play' || action === 'retry') {
       if (state.replyPlaying || state.replyLoading) { voice.stopReplyAudio?.(); render(); return; }
       if (state.inDiscussion) { voice.replayLastReply?.(); render(); return; }
@@ -338,31 +362,6 @@
       }
     }
     if (action === 'back' || action === 'forward') voice.seek(state.time + (action === 'back' ? -15 : 15));
-    if ((action === 'previous' || action === 'next') && selected) {
-      const chapters = voice.chapters;
-      const chIdx = chapters.findIndex(c => c.id === selected);
-      if (chIdx >= 0) {
-        const ch = chapters[chIdx];
-        const currentPart = state.chapterId === selected ? (state.part || 0) : (saved.chapterId === selected ? (saved.part || 0) : 0);
-        if (action === 'previous') {
-          if (currentPart > 0) {
-            start(selected, currentPart - 1);
-          } else if (chIdx > 0) {
-            const prevCh = chapters[chIdx - 1];
-            start(prevCh.id, Math.max(0, prevCh.parts - 1));
-          } else {
-            start(selected, 0);
-          }
-        } else {
-          if (currentPart < ch.parts - 1) {
-            start(selected, currentPart + 1);
-          } else if (chIdx < chapters.length - 1) {
-            const nextCh = chapters[chIdx + 1];
-            start(nextCh.id, 0);
-          }
-        }
-      }
-    }
     if (action === 'bookmark' && state.chapterId) { marks.push({ chapterId: state.chapterId, part: state.part, time: state.time, startBlock: state.startBlock }); write('bookmarks', marks); renderMarks(); }
     if (action === 'refresh-quota') { voice.refreshStatus().then(renderQuota); }
     if (action === 'settings' || action === 'prepare') {
