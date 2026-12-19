@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="reader-voice.css?v=20261129-1">
   <link rel="stylesheet" href="audio-edition.css?v=20261219-current-chapter">
   <link rel="stylesheet" href="library-redesign.css?v=20261206-dock7">
+  <link rel="stylesheet" href="library-glass.css?v=20261219-glass">
 </head>
 <body data-theme="warm" data-reader-font="book">
 
@@ -295,13 +296,36 @@
   <!-- Core Libby Reader Script -->
   <section id="book-library" hidden aria-label="مكتبة الكتب" dir="rtl">
     <div class="library-shell">
-    <header class="library-header"><a class="app-wordmark" href="./">مكتبة</a><a class="library-button" href="integrations.html" style="margin-inline-start:auto;text-decoration:none">التكامل والاستخدام</a></header>
-    <div class="library-heading"><span class="section-eyebrow">مساحتك للقراءة والاستماع</span><h1>كل كتاب، بداية جديدة</h1></div>
+    <div class="library-mesh" aria-hidden="true"></div>
+    <header class="library-header"><a class="library-emblem" href="./" aria-label="المكتبة" data-library-icon="library"></a><div class="library-identity"><span class="section-eyebrow">مساحتك للقراءة والاستماع</span><h1>مكتبتي</h1></div></header>
+    <nav class="library-glass-toolbar" aria-label="أدوات المكتبة">
+      <button type="button" data-library-command="grid" data-library-icon="grid" aria-label="عرض شبكي" aria-pressed="true" title="عرض شبكي"></button>
+      <button type="button" data-library-command="list" data-library-icon="list" aria-label="عرض قائمة" aria-pressed="false" title="عرض قائمة"></button>
+      <button type="button" data-library-command="search" data-library-icon="search" aria-label="البحث عن كتاب" title="البحث عن كتاب" aria-expanded="false" aria-controls="library-search-box"></button>
+      <button type="button" data-library-command="marks" data-library-icon="bookmark" aria-label="علاماتي" title="علاماتي"></button>
+      <button type="button" data-library-command="appearance" data-library-icon="palette" aria-label="المظهر" title="المظهر"></button>
+    </nav>
+    <div id="library-search-box" hidden><label for="library-search">البحث في المكتبة</label><input id="library-search" type="search" placeholder="عنوان الكتاب أو اسم المؤلف" autocomplete="off"></div>
+    <nav class="library-glass-rail" aria-label="اختصارات المكتبة">
+      <button type="button" data-library-command="refresh" data-library-icon="refresh" aria-label="تحديث المكتبة" title="تحديث المكتبة"></button>
+      <button type="button" data-library-command="appearance" data-library-icon="palette" aria-label="المظهر" title="المظهر"></button>
+      <button type="button" id="library-import" data-library-icon="plus" aria-label="إضافة كتاب" title="إضافة كتاب"></button>
+      <button type="button" data-library-command="audio" data-library-icon="headphones" aria-label="الفهرس الصوتي" title="الفهرس الصوتي"></button>
+      <button type="button" data-library-command="continue" data-library-icon="arrow" aria-label="متابعة القراءة" title="متابعة القراءة"></button>
+    </nav>
+    <input id="library-files" type="file" accept=".json,application/json" multiple hidden>
+    <div class="library-heading"><p>كتب تختارها، وأفكار تبقى معك.</p></div>
     <section class="library-resume" aria-label="متابعة كتابك"><div class="resume-cover editorial-cover" aria-hidden="true"><span>مكتبة / مختارات</span><strong id="resume-cover-title"></strong><span id="resume-cover-author"></span></div><div class="resume-info"><span class="section-eyebrow">تابع من حيث توقفت</span><h2><button type="button" class="resume-card-open" id="resume-reading"><span id="resume-title"></span></button></h2><p id="resume-author"></p><p class="resume-chapter" id="resume-chapter"></p></div><div class="resume-actions"><p id="resume-progress-label"></p><progress id="resume-progress" max="100" value="0" aria-label="تقدم القراءة"></progress></div></section>
     <p id="library-status" role="status" aria-live="polite"></p>
     <p id="reader-sync-status" role="status" aria-live="polite">يُحفظ تقدم القراءة على هذا الجهاز.</p>
     <div class="library-shelf-heading"><h2>كتبك <span id="library-count"></span></h2></div>
     <div id="library-grid"></div>
+    <nav class="library-glass-bottom" aria-label="التنقل الرئيسي">
+      <button type="button" data-library-command="home" data-library-icon="grid" aria-label="مكتبتي" title="مكتبتي" aria-current="page"></button>
+      <button type="button" data-library-command="continue" data-library-icon="library" aria-label="متابعة القراءة" title="متابعة القراءة"></button>
+      <button type="button" data-library-command="audio" data-library-icon="headphones" aria-label="الصوتيات" title="الصوتيات"></button>
+      <a href="integrations.html" data-library-icon="settings" aria-label="التكامل والإعدادات" title="التكامل والإعدادات"></a>
+    </nav>
     </div>
   </section>
   <dialog id="pdf-dialog" aria-labelledby="pdf-dialog-title" closedby="any">
@@ -337,5 +361,6 @@
   <script src="audio-production-core.js?v=20261210-audio-edition"></script>
   <script src="audio-production.js?v=20261219-unified-catalog"></script>
   <script src="library-redesign.js?v=20261219-catalog-controls"></script>
+  <script src="library-glass.js?v=20261219-glass"></script>
 </body>
 </html>
