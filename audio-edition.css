@@ -58,3 +58,38 @@ body[data-edition="audio"] #voice-ai-dock { z-index:1200 }
 
 /* Expand only the currently spoken part inside its chapter. */
 #ae-chapters .ae-part-button[aria-current="step"] .ae-part-preview { display:block; -webkit-line-clamp:unset; overflow:visible; white-space:pre-wrap; }
+
+/* One workspace for browsing, searching and completing the audiobook. */
+#audio-edition #ae-chapter-dialog {width:min(820px,calc(100% - 24px));max-width:820px;max-height:90svh;padding:24px;border:1px solid #84968a40;border-radius:24px;background:var(--bg-canvas,#f5f2eb);color:var(--text-main,#20332e);box-sizing:border-box;overflow:auto;text-align:start}
+#ae-chapter-dialog::backdrop {background:#102d286b;backdrop-filter:blur(4px)}
+#ae-catalog-book {margin:0 0 20px;font-weight:600}
+#ae-production-tools {padding:16px;border:1px solid #84968a30;border-radius:16px;background:#40856909;margin-block:16px}
+#ae-production-tools .settings-book-tools {margin:0;padding:0;border:0}
+#audio-edition #audio-produce-book {background:#24614e;color:#fff;border-color:#24614e}
+.ae-catalog-search {display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:8px 12px;margin-top:20px}
+.ae-catalog-search label {font-size:12px;font-weight:600}
+.ae-catalog-search label[for="ae-filter"] {grid-column:2;grid-row:1}
+#audio-edition #ae-search {grid-column:1;grid-row:2;width:100%;min-width:0;box-sizing:border-box;min-height:46px;border:1px solid #84968a60;border-radius:12px;padding:10px 14px;font:inherit;background:var(--bg-card,#fff);color:inherit}
+#ae-filter {grid-column:2;grid-row:2}
+#ae-results,#ae-catalog-status {font-size:12px;color:var(--text-secondary,#586b63)}
+#ae-catalog-status:empty,#audio-production-status:empty,#audio-archive-notice:empty {display:none}
+#audio-edition #ae-chapters {max-height:none;overflow:visible}
+#audio-edition .ae-parts-list {max-height:none;overflow:visible;gap:8px;padding:8px}
+.ae-part-row {display:flex;align-items:center;gap:8px;padding-inline-end:8px;border:1px solid #84968a30;border-radius:14px;background:var(--bg-card,#fff)}
+#audio-edition .ae-part-row .ae-part-button {flex:1;min-width:0;border:0;background:transparent;margin:0;padding:14px;box-shadow:none}
+#audio-edition .ae-part-button strong {font-size:14px;font-weight:600;line-height:1.8;overflow-wrap:anywhere}
+#audio-edition .ae-part-button:disabled {opacity:1;cursor:default;color:inherit}
+#audio-edition .ae-part-preview {font-size:12px;opacity:.6}
+#audio-edition .ae-part-row .ae-convert-part {display:grid;place-items:center;flex-shrink:0;width:44px;height:44px;padding:10px;margin:0;background:#40856912;color:#24614e}
+#ae-chapters .ae-part-row[aria-current="step"] {border-color:#36846a;background:#40856912}
+#ae-chapters .ae-part-row[data-ready="true"] .ae-part-cache {color:#28765e}
+#audio-edition .ae-part-row[hidden],#audio-edition .ae-convert-part[hidden],#audio-edition .ae-chapter[hidden] {display:none!important}
+#audio-edition button:disabled {cursor:default}
+#audio-edition .ae-convert-part.is-loading svg {animation:ae-pulse 1s ease-in-out infinite alternate}
+@keyframes ae-pulse {to{opacity:.3}}
+@media(max-width:520px){#audio-edition #ae-chapter-dialog{padding:16px;border-radius:18px}.ae-catalog-search{grid-template-columns:minmax(0,1fr) 120px}#audio-edition #ae-search,#audio-edition #ae-filter{font-size:16px}#ae-production-tools .settings-action-grid{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){#audio-edition .ae-convert-part.is-loading svg{animation:none}}
+#audio-edition dialog#ae-chapter-dialog {width:min(820px,calc(100% - 24px));max-height:90svh;padding:24px}
+#audio-edition dialog#ae-chapter-dialog .ae-chapters-header {top:-24px;margin:-24px -24px 16px}
+@media(max-width:520px){#audio-edition dialog#ae-chapter-dialog{padding:16px}#audio-edition dialog#ae-chapter-dialog .ae-chapters-header{top:-16px;margin:-16px -16px 16px}}
+#audio-edition .ae-part-button strong {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

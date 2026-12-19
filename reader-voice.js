@@ -2497,15 +2497,16 @@
   renderQuotaUI();
   await refreshCachedKeysAndChapters();
   window.ReaderVoice = {
-    async *editionSources({cacheOnly=false,signal}={}) {
+    async *editionSources({cacheOnly=false,signal,inspect=false}={}) {
       for(const chapter of buildActiveBookChapters().chapters){
-        for(const part of chapter.parts){if(signal?.aborted)throw new DOMException('Aborted','AbortError');yield {id:part.id,title:chapter.title,kind:'قراءة',text:part.text,voice:chapter.reader?.id};}
+        for(const [partIndex,part] of chapter.parts.entries()){if(signal?.aborted)throw new DOMException('Aborted','AbortError');yield {chapterNumber:chapter.index+1,paragraphNumber:partIndex+1,id:part.id,title:chapter.title,kind:'قراءة',text:part.text,voice:chapter.reader?.id};}
         const text=await generateChapterReflection(chapter,'all',{cacheOnly,signal,freeTierOnly:true});
         if(!text && !cacheOnly)throw Error(`تعذر تجهيز نقاش «${chapter.title}». حُفظ ما اكتمل، ويمكن استئناف الصناعة.`);
-        if(text)yield {id:`${chapter.id}-discussion`,title:chapter.title,kind:'نقاش',text:Core.cleanReplyForSpeech(text),voice:Core.getDiscussionReader(chapter.reader?.id)?.id};
+        if(inspect&&!text)yield {chapterNumber:chapter.index+1,paragraphNumber:chapter.parts.length,kind:'نقاش',missing:true,title:chapter.title};
+        if(text)yield {chapterNumber:chapter.index+1,paragraphNumber:chapter.parts.length,id:`${chapter.id}-discussion`,title:chapter.title,kind:'نقاش',text:Core.cleanReplyForSpeech(text),voice:Core.getDiscussionReader(chapter.reader?.id)?.id};
       }
     },
-    async synthesizeEditionSource(source,{cacheOnly=false,signal}={}) {
+    async synthesizeEditionSource(source,{cacheOnly=false,signal,probeOnly=false}={}) {
       const voiceId=source.voice||settings.chirpVoice||Core.CHIRP3_VOICES[0].id,geminiVoice=voiceId.replace(/^ar-XA-Chirp3-HD-/,''),reader=Core.CHIRP3_VOICES.find(v=>v.id===voiceId),wave=reader?.wavenetId||settings.wavenetVoice||'ar-XA-Wavenet-B',rate=Number(settings.speakingRate)||1;
       if(cacheOnly){
         const slices=Core.splitForSingleTtsRequest(source.text,Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS);
@@ -2513,6 +2514,7 @@
         const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),v=>v.toString(16).padStart(2,'0')).join('');
         for(let i=0;i<missing.length;i+=24){const hashes=await Promise.all(missing.slice(i,i+24).map(async text=>({chirp:await sha(`${voiceId}|${rate.toFixed(2)}|${text.trim()}`),gemini:await sha(`gemini-tts-v3|${geminiVoice}|${text.trim()}`),wavenet:await sha(`${wave}|${rate.toFixed(2)}|${text.trim()}`)})));const r=await fetch(`${settings.proxyUrl.replace(/\/+$/,'')}/audio-cache-status`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({hashes}),signal});if(!r.ok)throw Error('تعذر التحقق من الصوتيات الجديدة');const data=await r.json();if(!data.available||data.cached.some(found=>!found))throw Object.assign(new Error('الصوت غير جاهز'),{status:404});}
       }
+      if(cacheOnly&&probeOnly)return {cached:true};
       const engines=cacheOnly?['gemini-free','chirp3','wavenet']:['gemini-free'];let failure;
       for(const engine of engines){try{return await synthesizeClip(source.text,signal,{voice:engine==='wavenet'?wave:voiceId,forceEngine:engine,freeTierOnly:true,cacheOnly});}catch(error){if(!cacheOnly||error.status!==404)throw error;failure=error;}}
       throw failure;

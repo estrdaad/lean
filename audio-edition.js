@@ -2,6 +2,9 @@
 (() => {
   'use strict';
   let voice, book, saved = {}, marks = [], selected, sleepUntil = 0, endOfChapter = false, timer;
+  const availability=new Map(), converting=new Set(), probeQueue=[];let activeProbes=0;
+  function scheduleProbe(task){return new Promise((resolve,reject)=>{probeQueue.push({task,resolve,reject});drainProbes();});}
+  function drainProbes(){while(activeProbes<3&&probeQueue.length){const job=probeQueue.shift();activeProbes++;Promise.resolve().then(job.task).then(job.resolve,job.reject).finally(()=>{activeProbes--;drainProbes();});}}
   let lastExpandedChapter = null, followedPart = null, pendingBlock = null;
   let lastFocus, seeking = false, lastSavedSignature = null, lastStatusRefresh = 0;
   const screen = document.createElement('section');
@@ -22,7 +25,7 @@
         <section class="ae-quota" aria-labelledby="ae-quota-title"><div class="ae-quota-heading"><h2 id="ae-quota-title">رصيد التحويل الصوتي</h2><button data-action="refresh-quota">تحديث الرصيد</button></div><p id="ae-quota-freshness" role="status"></p><p id="ae-quota-chirp"></p><p id="ae-quota-wavenet"></p><p id="ae-quota-gemini"></p><p id="ae-quota-reset"></p><p id="ae-quota-local"></p><p id="ae-batch-status"></p><small>المقاطع المحفوظة لا تستهلك تحويلًا جديدًا. قد يفرض مزوّد الصوت حدودًا إضافية.</small></section>
         <p>صوت مولّد آليًا، يُحفظ لإعادة الاستماع. موضع الاستماع مستقل عن القراءة.</p></dialog>
       </main>
-      <dialog id="ae-chapter-dialog" class="ae-sidebar" aria-label="فصول الكتاب الصوتية"><header class="ae-chapters-header"><h2>فصول الكتاب</h2><button type="button" data-action="close-chapters" aria-label="إغلاق الفصول" title="إغلاق"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><p>افتح الفصل واختر المقطع الذي تريد سماعه</p><div id="ae-chapters"></div><h2>علاماتك الصوتية</h2><div id="ae-bookmarks"></div><details><summary>إعدادات الصوت وتجهيز الفصول</summary><button data-action="settings">إعدادات الصوت</button><button data-action="prepare">تجهيز الكتاب للاستماع</button></details></dialog>
+      <dialog id="ae-chapter-dialog" class="ae-sidebar" aria-label="فصول الكتاب الصوتية"><header class="ae-chapters-header"><h2>الفهرس الصوتي</h2><button type="button" data-action="close-chapters" aria-label="إغلاق الفصول" title="إغلاق"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header><p id="ae-catalog-book"></p><div id="ae-production-tools"></div><div class="ae-catalog-search"><label for="ae-search">ابحث عن فصل أو جملة من المقطع</label><input id="ae-search" type="search" placeholder="اسم الفصل، رقمه، أو كلمات من النص" autocomplete="off"><label for="ae-filter">عرض المقاطع</label><select id="ae-filter"><option value="all">جميع المقاطع</option><option value="ready">المحوّلة</option><option value="missing">غير المحوّلة</option></select></div><p id="ae-results" role="status" aria-live="polite"></p><p id="ae-catalog-status" role="status" aria-live="polite"></p><div id="ae-chapters"></div><h2>علاماتك الصوتية</h2><div id="ae-bookmarks"></div><details><summary>إعدادات الصوت وتجهيز الفصول</summary><button data-action="settings">إعدادات الصوت</button></details></dialog>
     </div>`;
   document.body.append(screen);
   const $ = id => document.getElementById('ae-' + id);
@@ -138,40 +141,99 @@
       item.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     });
   }
+  const normalizeSearch=text=>String(text).normalize('NFKD').replace(/[\u064b-\u065f\u0670ـ]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').toLowerCase().trim();
+  const firstSentence=text=>text.replace(/\s+/g,' ').trim().match(/^.*?[.!؟?](?=\s|$)|^.+$/u)?.[0]||'مقطع صوتي';
+  function partSource(chapterId,part){
+    const chapter=voice.chapters.find(ch=>ch.id===chapterId);
+    return {id:part.id,text:part.text,voice:voice.getChapterReader(chapterId)?.id,title:chapter?.title||'',kind:'قراءة'};
+  }
+  async function checkPart(section,part){
+    const key=part.id;
+    if(!window.AudioProduction||availability.has(key))return;
+    availability.set(key,'checking');
+    try{availability.set(key,await scheduleProbe(()=>window.AudioProduction.hasSource(partSource(section.dataset.chapterId,part)))?'ready':'missing');}
+    catch{availability.set(key,'unknown');}
+    if(section.isConnected){updateParts(section);filterCatalog(false);}
+  }
   function fillParts(section) {
-    const list = section.querySelector('.ae-parts-list');
-    if (list.childElementCount) return;
-    const parts = voice.getChapterParts(section.dataset.chapterId);
-    for (const part of parts) {
-      const button = document.createElement('button'); button.type = 'button';
-      button.className = 'ae-part-button'; button.dataset.partIndex = part.index;
-      button.setAttribute('aria-label', `تشغيل المقطع ${part.number}: ${part.preview}`);
-      const title = document.createElement('strong'); title.textContent = `المقطع ${part.number}`;
-      const preview = document.createElement('span'); preview.className = 'ae-part-preview'; preview.textContent = part.preview;
-      const cache = document.createElement('small'); cache.className = 'ae-part-cache';
-      button.append(title, preview, cache);
-      button.onclick = () => start(section.dataset.chapterId, part.index);
-      list.append(button);
+    const list=section.querySelector('.ae-parts-list');
+    if(list.childElementCount)return;
+    for(const part of voice.getChapterParts(section.dataset.chapterId)){
+      const row=document.createElement('div');row.className='ae-part-row';row.dataset.partIndex=part.index;
+      const button=document.createElement('button');button.type='button';button.className='ae-part-button';
+      button.setAttribute('aria-label',`تشغيل المقطع ${part.number}: ${firstSentence(part.text)}`);
+      const title=document.createElement('strong');title.textContent=firstSentence(part.text);
+      const preview=document.createElement('span');preview.className='ae-part-preview';preview.textContent=`المقطع ${part.number}`;
+      const cache=document.createElement('small');cache.className='ae-part-cache';
+      button.append(title,preview,cache);button.onclick=()=>start(section.dataset.chapterId,part.index);
+      const convert=document.createElement('button');convert.type='button';convert.className='ae-convert-part';
+      convert.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>';
+      convert.title=`تحويل المقطع ${part.number} إلى صوت`;convert.setAttribute('aria-label',convert.title);
+      convert.onclick=async()=>{
+        if(!window.AudioProduction)return;
+        converting.add(part.id);updateParts(section);
+        try{await window.AudioProduction.convertSource(partSource(section.dataset.chapterId,part));availability.set(part.id,'ready');$('catalog-status').textContent=`اكتمل تحويل المقطع ${part.number}.`;}
+        catch(error){$('catalog-status').textContent=error.name==='AbortError'?'أُوقف التحويل.':error.message;}
+        finally{converting.delete(part.id);updateParts(section);filterCatalog(false);}
+      };
+      row.append(button,convert);list.append(row);if(section.open)checkPart(section,part);
     }
     updateParts(section);
   }
-  function updateParts(section) {
-    const state = voice.snapshot;
-    const parts = voice.getChapterParts(section.dataset.chapterId);
-    const chapterObj = voice.chapters.find(ch => ch.id === section.dataset.chapterId);
-    setText(section.querySelector('.ae-chapter-meta'), chapterObj?.reader ? `القارئ: ${chapterObj.reader.name}` : 'عرض مقاطع الفصل');
-    section.querySelectorAll('[data-part-index]').forEach(button => {
-      const part = parts[Number(button.dataset.partIndex)];
-      if (!part) return;
-      const current = state.chapterId === section.dataset.chapterId && state.part === part.index;
-      if (current) button.setAttribute('aria-current', 'step'); else button.removeAttribute('aria-current');
-      setText(button.querySelector('.ae-part-preview'), current ? (part.text || part.preview) : part.preview);
-      const mins = part.estimatedMinutes ? `~${part.estimatedMinutes.toLocaleString('ar-SA')} د` : '';
-      const words = part.wordCount ? `${part.wordCount.toLocaleString('ar-SA')} كلمة` : '';
-      const statusText = current ? 'يُقرأ الآن' : (part.cached ? 'محوّلة ✓' : 'لم تُحوّل بعد');
-      setText(button.querySelector('.ae-part-cache'), [words, mins, statusText].filter(Boolean).join(' · '));
+  function updateParts(section){
+    const state=voice.snapshot,parts=voice.getChapterParts(section.dataset.chapterId);
+    const chapter=voice.chapters.find(ch=>ch.id===section.dataset.chapterId);
+    setText(section.querySelector('.ae-chapter-meta'),`${parts.length} مقطع${chapter?.reader?' · '+chapter.reader.name:''}`);
+    section.querySelectorAll('.ae-part-row').forEach(row=>{
+      const part=parts[Number(row.dataset.partIndex)];if(!part)return;
+      const button=row.querySelector('.ae-part-button'),convert=row.querySelector('.ae-convert-part');
+      const current=state.chapterId===section.dataset.chapterId&&state.part===part.index;
+      if(current){row.setAttribute('aria-current','step');button.setAttribute('aria-current','step');}else{row.removeAttribute('aria-current');button.removeAttribute('aria-current');}
+      const ready=part.cached||availability.get(part.id)==='ready',working=converting.has(part.id);
+      row.dataset.ready=ready?'true':'false';
+      const checked=availability.get(part.id);
+      const status=working?'جارٍ التحويل…':ready?'محوّلة ✓':checked==='missing'?'غير محوّلة':checked==='unknown'?'تعذر فحص التخزين': 'جارٍ فحص التخزين…';
+      setText(row.querySelector('.ae-part-cache'),`${part.estimatedMinutes?'~'+part.estimatedMinutes.toLocaleString('ar-SA')+' د · ':''}${status}`);
+      button.disabled=!ready||working;
+      convert.hidden=ready;convert.disabled=working||!window.AudioProduction||window.AudioProduction.busy;
+      convert.classList.toggle('is-loading',working);
     });
   }
+  function filterCatalog(expand=true){
+    const query=normalizeSearch($('search').value),filter=$('filter').value;let matches=0;
+    for(const [index,section] of [...$('chapters').children].entries()){
+      const chapter=voice.chapters.find(ch=>ch.id===section.dataset.chapterId);
+      if(!chapter)continue;
+      const chapterMatch=normalizeSearch(`${index+1} ${chapter.title}`).includes(query);
+      const parts=voice.getChapterParts(chapter.id);
+      if((filter!=='all'||query&&(chapterMatch||parts.some(part=>normalizeSearch(part.text).includes(query)))))fillParts(section);
+      let visible=0;
+      for(const part of parts){
+        if(filter!=='all')checkPart(section,part);
+        const ready=part.cached||availability.get(part.id)==='ready';
+        const known=ready||availability.get(part.id)==='missing';
+        const show=(!query||chapterMatch||normalizeSearch(part.text).includes(query))&&(filter==='all'||filter==='ready'&&ready||filter==='missing'&&known&&!ready);
+        const row=section.querySelector(`[data-part-index="${part.index}"]`);if(row)row.hidden=!show;
+        if(show)visible++;
+      }
+      section.hidden=!visible;matches+=visible;
+      if(expand&&(query||filter!=='all')&&visible)section.open=true;
+    }
+    $('results').textContent=matches?`${matches.toLocaleString('ar-SA')} مقطع${query?' يطابق البحث':''}`:'لا توجد مقاطع مطابقة. جرّب كلمات أخرى أو غيّر التصفية.';
+  }
+  function openCatalog(){
+    if(screen.hidden)open();
+    window.ReaderSettings?.close();
+    $('catalog-book').textContent=book.title;
+    if(!$('chapter-dialog').open)$('chapter-dialog').showModal();
+    filterCatalog();$('search').focus();
+  }
+  $('search').addEventListener('input',()=>filterCatalog());$('filter').addEventListener('change',()=>filterCatalog());
+  window.addEventListener('audio-production-state-changed',()=>{
+    if(window.AudioProduction?.busy){$('chapters').querySelectorAll('details[open]').forEach(updateParts);return;}
+    availability.clear();
+    $('chapters').querySelectorAll('details[open]').forEach(section=>{updateParts(section);for(const part of voice.getChapterParts(section.dataset.chapterId))checkPart(section,part);});
+  });
   function renderChapters() {
     $('chapters').replaceChildren(); lastExpandedChapter = null; followedPart = null;
     for (const [i, chapter] of voice.chapters.entries()) {
@@ -181,10 +243,10 @@
       const meta = document.createElement('small'); meta.className = 'ae-chapter-meta'; meta.textContent = chapter.reader ? `القارئ: ${chapter.reader.name}` : 'عرض مقاطع الفصل';
       const list = document.createElement('div'); list.className = 'ae-parts-list';
       summary.append(name, meta); section.append(summary, list);
-      section.addEventListener('toggle', () => { if (section.open) fillParts(section); });
+      section.addEventListener('toggle', () => { if (section.open) {fillParts(section);for(const part of voice.getChapterParts(section.dataset.chapterId))checkPart(section,part);} });
       $('chapters').append(section);
     }
-    renderMarks();
+    renderMarks();filterCatalog(false);
   }
   function renderMarks() {
     $('bookmarks').replaceChildren();
@@ -254,13 +316,7 @@
     if (action === 'close-chapters') $('chapter-dialog').close();
     if (action === 'close') { close(); return; }
     const state = voice.snapshot;
-    if (action === 'parts' && screen.hidden) open();
-    if (action === 'parts' && selected) {
-      window.ReaderSettings?.close();
-      if (!$('chapter-dialog').open) $('chapter-dialog').showModal();
-      const section = [...$('chapters').children].find(item => item.dataset.chapterId === selected);
-      if (section) { section.open = true; fillParts(section); section.scrollIntoView({ block: 'start', behavior: 'instant' }); section.querySelector('summary').focus({ preventScroll: true }); followCurrent(true); }
-    }
+    if (action === 'parts') { openCatalog(); return; }
     if (action === 'play' || action === 'retry') {
       if (state.replyPlaying || state.replyLoading) { voice.stopReplyAudio?.(); render(); return; }
       if (state.inDiscussion) { voice.replayLastReply?.(); render(); return; }
@@ -496,7 +552,7 @@
   document.addEventListener('click', event => { if (!article.contains(event.target) && !actionBar.contains(event.target)) actionBar.hidden = true; });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') actionBar.hidden = true; });
   window.addEventListener('reader-progress-changed', () => { actionBar.hidden = true; });
-  window.AudioEdition = { open, close, get isOpen() { return !screen.hidden; }, listenToBlock(index) { open(); pendingBlock = null; return voice.playFromBlock(index); }, playChapter(id) { open(); start(id); }, chapterEnded() { if (endOfChapter) { endOfChapter = false; $('sleep').value = '0'; return true; } return false; } };
+  window.AudioEdition = { open, close, openCatalog, get isOpen() { return !screen.hidden; }, listenToBlock(index) { open(); pendingBlock = null; return voice.playFromBlock(index); }, playChapter(id) { open(); start(id); }, chapterEnded() { if (endOfChapter) { endOfChapter = false; $('sleep').value = '0'; return true; } return false; } };
   function initialize() {
     voice = window.ReaderVoice; book = window.BookLibrary.activeBook;
     document.querySelectorAll('audio').forEach(audio => ['timeupdate', 'seeked', 'ratechange', 'loadedmetadata', 'play', 'pause', 'ended'].forEach(name => audio.addEventListener(name, () => { checkSleep(); if (!screen.hidden) render(); })));
