@@ -544,6 +544,18 @@
     if (!blobs || !blobs.length) return new Blob([], { type: 'audio/mpeg' });
     if (blobs.length === 1) return blobs[0];
     const buffers = await Promise.all(blobs.map(b => b.arrayBuffer()));
+    const wavFlags=buffers.map(buffer=>{const bytes=new Uint8Array(buffer);return bytes.length>=12&&bytes[0]===82&&bytes[1]===73&&bytes[2]===70&&bytes[3]===70;});
+    if(wavFlags.some(Boolean)&&!wavFlags.every(Boolean)){
+      const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+      if(!Offline)throw Error('يتطلب جمع الصوت المحفوظ من أكثر من محرك متصفحًا يدعم معالجة الصوت.');
+      const decoded=await Promise.all(buffers.map(buffer=>new Offline(1,1,24000).decodeAudioData(buffer.slice(0))));
+      const length=decoded.reduce((sum,audio)=>sum+audio.length,0),out=new ArrayBuffer(44+length*2),view=new DataView(out);
+      for(const [offset,tag] of [[0,'RIFF'],[8,'WAVE'],[12,'fmt '],[36,'data']])for(let i=0;i<tag.length;i++)view.setUint8(offset+i,tag.charCodeAt(i));
+      view.setUint32(4,out.byteLength-8,true);view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,24000,true);view.setUint32(28,48000,true);view.setUint16(32,2,true);view.setUint16(34,16,true);view.setUint32(40,length*2,true);
+      let offset=44;
+      for(const audio of decoded){const channels=Array.from({length:audio.numberOfChannels},(_,i)=>audio.getChannelData(i));for(let i=0;i<audio.length;i++){const sample=Math.max(-1,Math.min(1,channels.reduce((sum,channel)=>sum+channel[i],0)/channels.length));view.setInt16(offset,sample<0?sample*32768:sample*32767,true);offset+=2;}}
+      return new Blob([out],{type:'audio/wav'});
+    }
     const first = new Uint8Array(buffers[0]);
     const isWav = first.length >= 12 && first[0] === 0x52 && first[1] === 0x49 && first[2] === 0x46 && first[3] === 0x46;
     if (isWav) {
@@ -784,6 +796,39 @@
     }
   }
 
+  function archiveVoiceCandidates(opts={}) {
+    const voice=opts.voice||settings.chirpVoice||Core.CHIRP3_VOICES[0].id;
+    const readers=[Core.CHIRP3_VOICES.find(reader=>reader.id===voice)||{id:voice,wavenetId:opts.wavenetVoice||settings.wavenetVoice},...Core.CHIRP3_VOICES.filter(reader=>reader.id!==voice)];
+    return readers.map(reader=>({voice:reader.id,wavenetVoice:reader.wavenetId||'ar-XA-Wavenet-B'}));
+  }
+  async function findArchivedCandidates(text,signal,opts={}) {
+    const candidates=archiveVoiceCandidates(opts),rate=Number(settings.speakingRate)||1;
+    const local=candidates.filter(candidate=>cachedAudioKeys.has(Core.makeAudioCacheKey('gemini-tts-v3',candidate.voice.replace(/^ar-XA-Chirp3-HD-/,''),1,text))||cachedAudioKeys.has(Core.makeAudioCacheKey('chirp3-v3',candidate.voice,rate,text))||cachedAudioKeys.has(Core.makeAudioCacheKey('wavenet-v1',candidate.wavenetVoice,rate,text)));
+    if(local.length)return local;
+    const proxy=(settings.proxyUrl||'').trim().replace(/\/+$/,'');
+    if(!proxy)return [];
+    const sha=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),value=>value.toString(16).padStart(2,'0')).join('');
+    const hashes=await Promise.all(candidates.map(async candidate=>({chirp:await sha(`${candidate.voice}|${rate.toFixed(2)}|${text.trim()}`),gemini:await sha(`gemini-tts-v3|${candidate.voice.replace(/^ar-XA-Chirp3-HD-/,'')}|${text.trim()}`),wavenet:await sha(`${candidate.wavenetVoice}|${rate.toFixed(2)}|${text.trim()}`)})));
+    const response=await fetch(`${proxy}/audio-cache-status`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({hashes}),signal});
+    if(!response.ok)throw Object.assign(Error('تعذر فحص التخزين؛ لم يُطلب تحويل جديد.'),{status:503});
+    const data=await response.json();
+    if(!data.available||!Array.isArray(data.cached)||data.cached.length!==hashes.length||data.cached.some(found=>typeof found!=='boolean'))throw Object.assign(Error('تعذر فحص التخزين؛ لم يُطلب تحويل جديد.'),{status:503});
+    return candidates.filter((_,index)=>data.cached[index]);
+  }
+  async function recoverArchivedSlice(text,signal,opts={}) {
+    const found=await findArchivedCandidates(text,signal,opts);
+    // Also read the primary voice directly to recover legacy Drive-only audio.
+    const candidates=found.length?found:[archiveVoiceCandidates(opts)[0]];
+    for(const candidate of candidates){
+      for(const engine of ['gemini-free','chirp3','wavenet']){
+        try{return {...await synthesizeSelectedEngine(text,signal,{...opts,...candidate,forceEngine:engine,freeTierOnly:true,cacheOnly:true}),voice:candidate.voice};}
+        catch(error){if(error.status!==404)throw error;}
+      }
+    }
+    if(found.length)throw Object.assign(Error('الصوت موجود في التخزين، لكن تعذر تنزيله؛ لم يُطلب تحويل جديد.'),{status:503});
+    return null;
+  }
+
   /**
    * Synthesizes a 2–5 minute audio clip seamlessly. If the clip exceeds the single-request
    * API limit (~2,100 chars), splits along paragraph/sentence boundaries, synthesizes each
@@ -794,17 +839,12 @@
       opts = { ...opts, freeTierOnly: true };
     }
     const slices = Core.splitForSingleTtsRequest(text, Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS);
-    if (slices.length <= 1) {
-      return synthesizeSelectedEngine(slices[0] || text, signal, opts);
-    }
     const results = [];
-    let lockedEngine = null;
-    for (let i = 0; i < slices.length; i++) {
+    for (const text of slices) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      const sliceOpts = lockedEngine ? { ...opts, forceEngine: lockedEngine } : opts;
-      const res = await synthesizeSelectedEngine(slices[i], signal, sliceOpts);
-      if (!lockedEngine && res?.engine) lockedEngine = res.engine;
-      results.push(res);
+      const saved=await recoverArchivedSlice(text,signal,opts);
+      if(!saved&&opts.cacheOnly)throw Object.assign(Error('الصوت غير محفوظ'),{status:404});
+      results.push(saved||await synthesizeSelectedEngine(text,signal,opts));
     }
     const blob = await concatAudioBlobs(results.map(r => r.blob));
     const hasNetwork = results.some(r => r.source === 'network');
@@ -815,11 +855,11 @@
 
   // --- Chapter-Based Audio Structure, Local Readiness & Batch Conversion ---
   let cachedAudioKeys = new Set();
+  const localReadiness=new WeakMap();
   let bookStructure = null;
   let rawAudioChapters = [];
   let preservedChapterIds = null;
   let cachePlanSignature = '';
-  let cachePlanPending = null;
   let bookStructureSignature = '';
   let expandedChapterId = null;
   const chapterReflectionModes = new Map(); // chapterId -> 'all' | 'explain' | 'critique' | 'connect'
@@ -837,17 +877,14 @@
 
   function isPartCachedLocally(part, chapterReader = null) {
     if (!part || !part.text) return false;
-    const voice = chapterReader?.id || settings.chirpVoice || Core.CHIRP3_VOICES[0].id;
-    const waveVoice = chapterReader?.wavenetId || settings.wavenetVoice || 'ar-XA-Wavenet-B';
-    const rate = Number(settings.speakingRate) || 1.0;
-    const slices = Core.splitForSingleTtsRequest(part.text, Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS);
-    return slices.every(slice => {
-      const chirpKey = Core.makeAudioCacheKey('chirp3-v3', voice, rate, slice);
-      const geminiVoice = voice.replace(/^ar-XA-Chirp3-HD-/, '');
-      const geminiKey = Core.makeAudioCacheKey('gemini-tts-v3', geminiVoice, 1.0, slice);
-      const waveKey = Core.makeAudioCacheKey('wavenet-v1', waveVoice, rate, slice);
-      return cachedAudioKeys.has(chirpKey) || cachedAudioKeys.has(geminiKey) || cachedAudioKeys.has(waveKey);
-    });
+    if(!cachedAudioKeys.size)return false;
+    const voice=chapterReader?.id||settings.chirpVoice,rate=Number(settings.speakingRate)||1;
+    const previous=localReadiness.get(part);
+    if(previous?.keys===cachedAudioKeys&&previous.size===cachedAudioKeys.size&&previous.voice===voice&&previous.rate===rate)return previous.ready;
+    const candidates=archiveVoiceCandidates({voice,wavenetVoice:chapterReader?.wavenetId});
+    const ready=Core.splitForSingleTtsRequest(part.text,Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS).every(text=>candidates.some(candidate=>cachedAudioKeys.has(Core.makeAudioCacheKey('gemini-tts-v3',candidate.voice.replace(/^ar-XA-Chirp3-HD-/,''),1,text))||cachedAudioKeys.has(Core.makeAudioCacheKey('chirp3-v3',candidate.voice,rate,text))||cachedAudioKeys.has(Core.makeAudioCacheKey('wavenet-v1',candidate.wavenetVoice,rate,text))));
+    localReadiness.set(part,{keys:cachedAudioKeys,size:cachedAudioKeys.size,voice,rate,ready});
+    return ready;
   }
 
   function buildActiveBookChapters(force = false) {
@@ -909,50 +946,18 @@
     rawAudioChapters = contentChapters;
     const planSignature = `${sig}|${settings.chirpVoice}|${settings.speakingRate}`;
     if (cachePlanSignature !== planSignature) { preservedChapterIds = null; cachePlanSignature = planSignature; }
-    // Keep 2-5 min word-unit packing active immediately; honor cache-preserved chapters once inspected.
-    bookStructure = Core.buildChapterSegments(contentChapters, { ...chunkOpts, efficientPacking: true, preserveChapterIds: preservedChapterIds || [] });
+    // Keep canonical request boundaries stable across reloads and reader changes.
+    bookStructure = Core.buildChapterSegments(contentChapters, { ...chunkOpts, efficientPacking: true, preserveChapterIds: preservedChapterIds || contentChapters.map(ch=>ch.id) });
     bookStructureSignature = sig;
     return bookStructure;
   }
 
   async function prepareCacheSafePlan() {
-    if (preservedChapterIds !== null) return;
-    if (cachePlanPending) return cachePlanPending;
-    const signature = cachePlanSignature;
-    const raw = rawAudioChapters;
-    const options = getActiveChunkOptions();
-    cachePlanPending = (async () => {
-      const legacy = Core.buildChapterSegments(raw, options);
-      const optimized = Core.buildChapterSegments(raw, { ...options, efficientPacking: true });
-      const optimizedTexts = new Set(optimized.chapters.flatMap(ch => ch.parts.map(p => p.text)));
-      const candidates = legacy.chapters.flatMap(ch => ch.parts.filter(p => !optimizedTexts.has(p.text)).map(part => ({ chapterId: ch.id, part })));
-      const preserve = new Set(candidates.filter(item => isPartCachedLocally(item.part)).map(item => item.chapterId));
-      const unknown = candidates.filter(item => !preserve.has(item.chapterId));
-      const proxy = (settings.proxyUrl || '').trim().replace(/\/+$/, '');
-      try {
-        if (unknown.length && proxy) {
-          for (let i = 0; i < unknown.length; i += 24) {
-            const batch = unknown.slice(i, i + 24);
-            const response = await fetchVoice(`${proxy}/audio-cache-status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hashes: await Promise.all(batch.map(async item => {
-              const hash = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(byte => byte.toString(16).padStart(2, '0')).join('');
-              const voice = settings.chirpVoice;
-              const rate = Math.min(1.6, Math.max(.75, Number(settings.speakingRate) || 1)).toFixed(2);
-              return { wavenet: await hash(`${settings.wavenetVoice || 'ar-XA-Wavenet-B'}|${rate}|${item.part.text}`), chirp: await hash(`${voice}|${rate}|${item.part.text}`), gemini: await hash(`gemini-tts-v3|${voice.replace(/^ar-XA-Chirp3-HD-/, '')}|${item.part.text}`) };
-            })) }) }, 10000);
-            if (!response.ok) throw new Error('Cache inspection unavailable');
-            const result = await response.json();
-            if (!result.available || !Array.isArray(result.cached) || result.cached.length !== batch.length) throw new Error('Cache inspection incomplete');
-            batch.forEach((item, index) => { if (result.cached[index]) preserve.add(item.chapterId); });
-          }
-        }
-        if (signature === cachePlanSignature) preservedChapterIds = [...preserve];
-      } catch {
-        // Uncertain cache availability must never trigger re-generation due to a new split.
-        if (signature === cachePlanSignature) preservedChapterIds = raw.map(ch => ch.id);
-      }
-      if (signature === cachePlanSignature && !playback.isPlaying && !playback.isPaused) bookStructure = null;
-    })().finally(() => { cachePlanPending = null; });
-    return cachePlanPending;
+    // Saved clips were generated from canonical word units, which may themselves
+    // span multiple TTS requests. Repacking them changes the text/cache keys.
+    // Preserve their boundaries deterministically instead of probing whole units
+    // as though each were a single cached request.
+    if(preservedChapterIds===null){preservedChapterIds=rawAudioChapters.map(ch=>ch.id);bookStructure=null;}
   }
 
   async function refreshCachedKeysAndChapters() {
@@ -2508,16 +2513,16 @@
     },
     async synthesizeEditionSource(source,{cacheOnly=false,signal,probeOnly=false}={}) {
       const voiceId=source.voice||settings.chirpVoice||Core.CHIRP3_VOICES[0].id,geminiVoice=voiceId.replace(/^ar-XA-Chirp3-HD-/,''),reader=Core.CHIRP3_VOICES.find(v=>v.id===voiceId),wave=reader?.wavenetId||settings.wavenetVoice||'ar-XA-Wavenet-B',rate=Number(settings.speakingRate)||1;
-      if(cacheOnly){
-        const slices=Core.splitForSingleTtsRequest(source.text,Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS);
-        const missing=slices.filter(text=>!cachedAudioKeys.has(Core.makeAudioCacheKey('gemini-tts-v3',geminiVoice,1,text))&&!cachedAudioKeys.has(Core.makeAudioCacheKey('chirp3-v3',voiceId,rate,text))&&!cachedAudioKeys.has(Core.makeAudioCacheKey('wavenet-v1',wave,rate,text)));
-        const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),v=>v.toString(16).padStart(2,'0')).join('');
-        for(let i=0;i<missing.length;i+=24){const hashes=await Promise.all(missing.slice(i,i+24).map(async text=>({chirp:await sha(`${voiceId}|${rate.toFixed(2)}|${text.trim()}`),gemini:await sha(`gemini-tts-v3|${geminiVoice}|${text.trim()}`),wavenet:await sha(`${wave}|${rate.toFixed(2)}|${text.trim()}`)})));const r=await fetch(`${settings.proxyUrl.replace(/\/+$/,'')}/audio-cache-status`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({hashes}),signal});if(!r.ok)throw Error('تعذر التحقق من الصوتيات الجديدة');const data=await r.json();if(!data.available||data.cached.some(found=>!found))throw Object.assign(new Error('الصوت غير جاهز'),{status:404});}
+      const results=[];
+      for(const text of Core.splitForSingleTtsRequest(source.text,Core.LIMITS.TTS_SINGLE_REQUEST_MAX_CHARS)){
+        if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+        if(cacheOnly&&probeOnly){if(!(await findArchivedCandidates(text,signal,{voice:voiceId,wavenetVoice:wave})).length)throw Object.assign(Error('الصوت غير محفوظ'),{status:404});continue;}
+        const saved=await recoverArchivedSlice(text,signal,{voice:voiceId,wavenetVoice:wave});
+        if(!saved&&cacheOnly)throw Object.assign(Error('الصوت غير محفوظ'),{status:404});
+        results.push(saved||await synthesizeSelectedEngine(text,signal,{voice:voiceId,forceEngine:'gemini-free',freeTierOnly:true}));
       }
       if(cacheOnly&&probeOnly)return {cached:true};
-      const engines=cacheOnly?['gemini-free','chirp3','wavenet']:['gemini-free'];let failure;
-      for(const engine of engines){try{return await synthesizeClip(source.text,signal,{voice:engine==='wavenet'?wave:voiceId,forceEngine:engine,freeTierOnly:true,cacheOnly});}catch(error){if(!cacheOnly||error.status!==404)throw error;failure=error;}}
-      throw failure;
+      return {blob:await concatAudioBlobs(results.map(result=>result.blob)),source:results.some(result=>result.source==='network')?'network':'cloud-cache',engine:results[0]?.engine,voice:results[0]?.voice||voiceId};
     },
     get archive(){return remoteStatus?.audioArchive||null;},
     findUnitForBlock(blockIndex) {

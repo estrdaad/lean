@@ -27,7 +27,7 @@
   const make=panel.querySelector('#audio-produce-book'),download=panel.querySelector('#audio-download-book'),status=panel.querySelector('#audio-production-status'),stop=panel.querySelector('#audio-production-stop');
   async function refresh(){
     const edition=await tx('editions','readonly',store=>store.get(bookKey()));
-    download.textContent='حفظ الصوت المتاح على الجهاز';
+    if(!busy)download.textContent='تحميل جميع صوتيات الكتاب المحفوظة';
     window.dispatchEvent(new Event('audio-production-state-changed'));
     return edition;
   }
@@ -39,7 +39,51 @@
     try{await voice.synthesizeEditionSource(source,{cacheOnly:true,probeOnly:true});return true;}
     catch(error){if(error.status===404)return false;throw error;}
   }
+  async function downloadSavedBook(quiet=false){
+    if(busy)return;
+    busy=true;make.disabled=true;download.disabled=true;stop.hidden=false;controller=new AbortController();
+    const signal=controller.signal,book=bookKey(),active=new Set();
+    let downloaded=0,local=0,missing=0,failed=0,stopped=false;
+    download.setAttribute('aria-busy','true');download.textContent='جارٍ تحميل الصوتيات…';
+    window.dispatchEvent(new Event('audio-production-state-changed'));
+    function progress(){if(!quiet)status.textContent=`حُفظ ${downloaded} مقطع جديد · ${local} موجود على الجهاز · ${missing} غير محوّل${failed?' · تعذر تحميل '+failed:''}`;}
+    async function save(source){
+      try{
+        if(signal.aborted||book!==bookKey())throw new DOMException('Aborted','AbortError');
+        const id=await hash(JSON.stringify([book,source.text,source.voice,'prepared-pcm24-v1']));
+        if(await tx('sources','readonly',store=>store.get(id))){local++;setSourceState(source,'ready');return;}
+        setSourceState(source,'checking');
+        // This operation never enables generation, including on a cache miss.
+        const audio=await voice.synthesizeEditionSource(source,{cacheOnly:true,signal});
+        if(signal.aborted||book!==bookKey())throw new DOMException('Aborted','AbortError');
+        const normalized=await normalizeAudio(audio.blob);
+        if(!Number.isFinite(normalized.duration)||normalized.duration<=0)throw Error('تعذر التحقق من مدة الصوت');
+        await tx('sources','readwrite',store=>store.put({id,blob:new Blob([normalized.bytes],{type:'audio/wav'}),duration:normalized.duration,title:source.title,kind:source.kind},id));
+        downloaded++;setSourceState(source,'ready');
+      }catch(error){
+        if(error.name==='AbortError'){stopped=true;setSourceState(source,'missing');}
+        else if(error.status===404){missing++;setSourceState(source,'missing');}
+        else{failed++;setSourceState(source,'error',error.message);}
+      }finally{progress();}
+    }
+    try{
+      await navigator.storage?.persist?.();
+      for await(const source of voice.editionSources({cacheOnly:true,signal})){
+        if(signal.aborted||book!==bookKey())throw new DOMException('Aborted','AbortError');
+        const job=save(source);active.add(job);job.finally(()=>active.delete(job));
+        if(active.size>=3)await Promise.race(active);
+      }
+    }catch(error){if(error.name==='AbortError')stopped=true;else{failed++;if(!quiet)status.textContent=error.message;}}
+    finally{
+      await Promise.allSettled(active);
+      if(!quiet)status.textContent=`${stopped?'أُوقف التحميل.':'اكتمل فحص محفوظات الكتاب.'} حُفظ ${downloaded} مقطع جديد، و${local} موجود على الجهاز، و${missing} غير محوّل.${failed?' تعذر تحميل '+failed+' مقطع؛ يمكنك إعادة المحاولة.':''} لم يُطلب تحويل جديد.`;
+      localStorage.setItem('goog-audio-autoload:'+book,'true');
+      busy=false;make.disabled=false;download.disabled=false;stop.hidden=true;download.setAttribute('aria-busy','false');await refresh();
+    }
+    return {downloaded,local,missing,failed,stopped};
+  }
   async function run(generate=false,quiet=false){
+    if(!generate)return downloadSavedBook(quiet);
     if(busy)return;busy=true;make.disabled=true;download.disabled=true;stop.hidden=false;controller=new AbortController();make.setAttribute('aria-busy','true');make.textContent='جارٍ تجهيز الصوت…';window.dispatchEvent(new Event('audio-production-state-changed'));
     const book=bookKey(),sources=[];let complete=true,missing=0,failure=null,committed=false;
     let currentSource=null,existing=null;
@@ -149,6 +193,6 @@
   window.addEventListener('focus',dailyResume);document.addEventListener('visibilitychange',()=>{if(!document.hidden)dailyResume();});
   setInterval(discover,300000);setInterval(()=>{refresh();dailyResume();},30000);await refresh();
   setTimeout(dailyResume,0);
-  window.AudioProduction={run,stateForSource,hasSource,convertSource,firstMissing,dailyResume,openIndex:index,refresh,get busy(){return busy;}};
+  window.AudioProduction={run,downloadSavedBook,stateForSource,hasSource,convertSource,firstMissing,dailyResume,openIndex:index,refresh,get busy(){return busy;}};
   window.dispatchEvent(new Event('audio-production-state-changed'));
 })().catch(error=>{console.error('Audio edition unavailable',error);const p=document.createElement('p');p.textContent='تعذر فتح التخزين الصوتي في هذا المتصفح.';document.getElementById('settings-audio')?.append(p);});

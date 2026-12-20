@@ -6,6 +6,7 @@ const { webcrypto } = require('node:crypto');
 
 function api({ cached = false, remote = false } = {}) {
   const source = fs.readFileSync(require.resolve('../reader-voice.js'), 'utf8');
+  const helpers=source.slice(source.indexOf('  function archiveVoiceCandidates('),source.indexOf('  /**\n   * Synthesizes a 2–5 minute'));
   const methods = source.slice(source.indexOf('    async *editionSources('), source.indexOf('    get archive()'));
   const requests = [], syntheses = [], reflections = [];
   const context = {
@@ -19,10 +20,10 @@ function api({ cached = false, remote = false } = {}) {
     },
     settings: { proxyUrl: 'https://storage.test', speakingRate: 1 },
     cachedAudioKeys: new Set(cached ? ['cached'] : []),
-    fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, json: async () => ({ available: true, cached: [remote] }) }; },
-    synthesizeClip: async (...args) => { syntheses.push(args); return { blob: 'audio' }; },
+    fetch: async (url, options) => { requests.push({ url, options }); return { ok: true, json: async () => ({ available: true, cached: JSON.parse(options.body).hashes.map(()=>remote) }) }; },
+    synthesizeSelectedEngine: async (...args) => { syntheses.push(args); return { blob: 'audio' }; },
   };
-  return { voice: vm.runInNewContext(`({${methods}})`, context), requests, syntheses, reflections };
+  return { voice: vm.runInNewContext(helpers+`({${methods}})`, context), requests, syntheses, reflections };
 }
 
 test('inspection reports chapter and paragraph, without generating a missing discussion', async () => {

@@ -30,7 +30,9 @@ async hostPage => {
       ReaderVoice.editionSources=async function*(){yield*testSources;};
       document.querySelectorAll('dialog[open]').forEach(dialog=>dialog.close());AudioProduction.openIndex();
     });
-    const rows=page.locator('.ae-chapter').first().locator('.ae-part-row');
+    const chapterSection=page.locator('.ae-chapter').first();
+    if(!await chapterSection.evaluate(section=>section.open))await chapterSection.locator('summary').click();
+    const rows=chapterSection.locator('.ae-part-row');
     const first=rows.nth(0),second=rows.nth(1),third=rows.nth(2);
     await first.locator('.ae-convert-part').click();
     await page.waitForFunction(()=>testRequests.length===1);
@@ -67,5 +69,5 @@ async hostPage => {
     check(await page.locator('#audio-produce-book').getAttribute('aria-busy')==='false','Book button stays busy after stop');
     check(errors.length===0,errors.join('\n'));
     return {passed:true,checks:['pending icon','duplicate prevention','ready state','retry after failure','individual stop','bulk active clip','bulk completion updates','bulk stop'],errors};
-  }finally{await context.close();}
+  }catch(error){throw Error(error.message+' | '+errors.join(' | '));}finally{await context.close();}
 }

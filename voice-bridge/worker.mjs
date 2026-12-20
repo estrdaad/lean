@@ -644,15 +644,22 @@ async function handleAudioCacheStatus(request, env, cors) {
     return jsonResp({ error: 'Expected up to 24 pairs of SHA-256 audio keys.' }, 400, cors);
   }
   const kv = getAudioKv(env);
-  if (!kv || typeof kv.list !== 'function') return jsonResp({ available: false, cached: [] }, 200, cors);
+  // R2 is the primary archive. Never enumerate KV to check a known exact key:
+  // the free KV list allowance is much smaller than its read allowance.
   const cached = await Promise.all(body.hashes.map(async hashes => {
     const keys = [`audio:chirp3:${hashes.chirp}`, `audio:gemini-tts:${hashes.gemini}`];
     if (hashes.wavenet) keys.push(`audio:wavenet:${hashes.wavenet}`);
-    const entries = await Promise.all(keys.map(prefix => kv.list({ prefix, limit: 1 })));
-    if(entries.some((entry, index) => entry.keys?.some(key => key.name === keys[index])))return true;
-    for(const key of keys)if(await hasR2Audio(env,key))return true;
-    return false;
+    for (const key of keys) if (await hasR2Audio(env,key)) return true;
+    if (!kv?.get) return env.AUDIO_R2 ? false : null;
+    try {
+      for (const key of keys) {
+        const stream = await kv.get(key, { type: 'stream' });
+        if (stream) { await stream.cancel?.(); return true; }
+      }
+      return false;
+    } catch { return null; }
   }));
+  if (cached.some(found => found === null)) return jsonResp({available:false,cached,error:'Audio storage inspection unavailable. No synthesis was requested.'},503,cors);
   return jsonResp({ available: true, cached }, 200, cors);
 }
 

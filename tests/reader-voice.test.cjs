@@ -404,7 +404,7 @@ test('cloud audio inspection checks existing keys without downloading audio or c
   let upstreamCalls=0, reads=0, writes=0;
   const previousFetch=global.fetch;
   global.fetch=async()=>{upstreamCalls++;throw new Error('Synthesis forbidden');};
-  const env={QUOTA_KV:{async list({prefix}){reads++;return {keys:prefix===key?[{name:key}]:[]};},async get(){throw new Error('Audio download forbidden');},async put(){writes++;}}};
+  const env={QUOTA_KV:{async list(){throw Error('KV list() limit exceeded for the day.');},async get(requested,options){reads++;assert.equal(options.type,'stream');return requested===key?{async cancel(){}}:null;},async put(){writes++;}}};
   try {
     const response=await worker.fetch(new Request('https://worker.test/audio-cache-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({hashes:[{chirp:'1'.repeat(64),gemini:key.split(':').pop()},{chirp:'2'.repeat(64),gemini:'3'.repeat(64)}]})}),env);
     assert.equal(response.status,200);
